@@ -96,6 +96,8 @@ function app(opts: { url?: string; pane?: boolean } = {}) {
     // showApp, as app.js's: signed in again, the shell on screen.
     showApp: () => { log.push('showApp'); context.authenticated = true; shell.hidden = false; }, boot: async () => { log.push('boot'); }, startPoll: () => log.push('startPoll'),
     syncDevicesSession: () => {}, offerClaimOnce: () => {}, openSettings: () => log.push('openSettings'),
+    // 刷新更新 and 已删除的群聊 (item 72: tests/group-restore-ui.test.ts), which the session's start and end also reach.
+    noteBuild: () => {}, withdrawReload: () => {}, groupRestore: { reset: () => {} },
   });
   vm.runInContext(read('client/public/sidebar.js'), context);
   vm.runInContext(read('client/public/colors-rules.js'), context);

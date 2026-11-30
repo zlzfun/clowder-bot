@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ApiError } from '../errors.js';
 import { ProductStore } from '../product-store.js';
@@ -81,6 +82,21 @@ function projectEnding(message: NativeMessage, cats: NativeCat[]) {
   if (!sender.defaultModel?.trim() || !['openai', 'anthropic', 'kimi', 'opencode'].includes(sender.clientId)) return ending;
   return { ...ending, resetAgent: { bot: sender.name } };
 }
+export function computeBuildId(options?: { buildId?: string; packagePath?: string | URL; manifestPath?: string | URL }): string {
+  const explicit = options?.buildId?.trim() || process.env.BOT_BUILD_ID?.trim();
+  if (explicit) return explicit;
+  const hash = createHash('sha256');
+  try {
+    const pkg = JSON.parse(readFileSync(options?.packagePath ?? new URL('../../package.json', import.meta.url), 'utf8'));
+    hash.update(String(pkg.version ?? ''));
+  } catch {}
+  hash.update('\0');
+  try {
+    hash.update(readFileSync(options?.manifestPath ?? new URL('../../docs/xbot-frontend-manifest.json', import.meta.url)));
+  } catch {}
+  return hash.digest('hex').slice(0, 12);
+}
+
 export class BotBridge {
   private directCreates = new Map<string, Promise<NativeThread>>();
   private greetingRequests = new Map<string, Promise<GreetingAdmission>>();
@@ -98,11 +114,13 @@ export class BotBridge {
   readonly catTemplates: CatTemplateStore;
   /** What the owner should hear about a cat a creation just returned, by that very object, until it is said (see noted). Request bookkeeping, in memory. */
   private readonly creationNotices = new WeakMap<NativeCat, string>();
-  constructor(readonly native: NativeTransport, readonly store: ProductStore, readonly workspace: string, driver: ComputerDriver = noComputer, legacyTemplateFile?: string) {
+  buildId: string;
+  constructor(readonly native: NativeTransport, readonly store: ProductStore, readonly workspace: string, driver: ComputerDriver = noComputer, legacyTemplateFile?: string, buildId?: string) {
     this.workspaces = new Workspaces(this); this.nativeFiles = new NativeFiles(this); this.activity = new Activity(this);
     this.approvals = new Approvals(this); this.manner = new ChatPack(native); this.computer = new Computer(native, driver, (cat, look) => this.stopRunningTurns(cat, look), undefined,
       async ids => { const cats = await this.cats(); return ids.map(id => cats.find(cat => cat.id === id)?.name ?? ''); });
     this.catTemplates = new CatTemplateStore(join(dirname(store.file), 'cat-templates.json'), () => this.templates(), legacyTemplateFile);
+    this.buildId = computeBuildId({ buildId });
   }
   cats(): Promise<NativeCat[]> { return this.native.request<{ cats: NativeCat[] }>('/api/cats').then(r => r.cats); }
   templates(): Promise<{ templates: RoleTemplate[]; clientDefaults: Record<string, { defaultModel: string; models: string[] }> }> { return this.native.request('/api/cat-templates'); }
@@ -498,7 +516,7 @@ export class BotBridge {
         task: active.length ? '正在处理' : queued.length ? '消息排队中' : '', todo: '', tool: '', tool_summary: '',
         unread: activity?.unread ?? null, completed_unread: activity?.unread ?? null,
         active, queued };
-    }), groups: this.store.state.groupThreadIds.map(id => ({id,thread_id:id,activity:views.find(view => view.threadId === id) ?? this.activity.unavailable(id)})), others: [] };
+    }), groups: this.store.state.groupThreadIds.map(id => ({id,thread_id:id,activity:views.find(view => view.threadId === id) ?? this.activity.unavailable(id)})), others: [], build_id: this.buildId };
   }
   /**
    * A new cat, by whichever way it is made, starts without this computer:

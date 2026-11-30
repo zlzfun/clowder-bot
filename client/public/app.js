@@ -175,6 +175,25 @@
     return res;
   }
 
+  // apiFetch's rules for a request of the session it was sent in (item 72; as
+  // 头像's own, ownerAvatar.init below): an answer that lands after the
+  // session ended (authGen moved on) answers to no one, so a 401 from before
+  // never signs the next sign-in out.
+  async function sessionFetch(path, opt, serverError) {
+    const gen = authGen;
+    let res = null;
+    try { res = await fetch(path, opt); } catch (e) {}
+    if (gen !== authGen) throw new Error("signed out meanwhile");
+    if (!res) throw new Error("连不上 clowder-bot");
+    if (res.status === 401 && authenticated) showLogin(true);
+    if (res.status >= 500 && !serverError) {
+      const err = new Error("服务出了点问题，请稍后再试。");
+      err.status = res.status;
+      throw err;
+    }
+    return res;
+  }
+
   async function api(path, opt) {
     opt = opt || {};
     const res = await apiFetch(path, {
@@ -203,6 +222,23 @@
       // What the server says is true now, with its refusal (e.g. the computer's
       // view with computer_confirm_changed), so the caller can show it at once.
       if (data.details !== undefined) err.details = data.details;
+      throw err;
+    }
+    return data;
+  }
+
+  // A GET of the session it was sent in (sessionFetch), read as api reads it:
+  // its JSON, or an error with the server's words and status (item 72).
+  async function sessionJson(path) {
+    const res = await sessionFetch(path, { method: "GET", credentials: "same-origin" });
+    const text = await res.text();
+    let data = {};
+    if (text) {
+      try { data = JSON.parse(text); } catch (e) { data = { error: text }; }
+    }
+    if (!res.ok) {
+      const err = new Error(data.error || (res.status === 401 ? "unauthorized" : "request failed"));
+      err.status = res.status;
       throw err;
     }
     return data;
@@ -432,11 +468,17 @@
 
   async function refreshStatus() {
     let data;
+    // As the ticket below, for the rest of this read (item 72): an answer that
+    // lands after signing out notes no build (刷新更新 withdrawn then stays
+    // withdrawn), draws nothing and says nothing about the lists.
+    const gen = authGen;
     // The sign-in session this read belongs to: an answer that lands after signing out never notifies (chat-notify.js).
     const notifyTicket = notify.ticket();
     // A failed read keeps the last lists, said to be possibly out of date (chat-list.js).
-    try { data = await api("/xbot-api/bots/status"); } catch (e) { chatList.stale(true); presence.rows(); throw e; }
+    try { data = await api("/xbot-api/bots/status"); } catch (e) { if (gen === authGen) { chatList.stale(true); presence.rows(); } throw e; }
+    if (gen !== authGen) return;
     chatList.stale(false);
+    noteBuild(data && data.build_id); // a newer page on the server: 刷新更新 (item 72)
     const map = {};
     for (const b of (data && data.bots) || []) if (b && b.bot) map[b.bot] = b;
     stStatus.map = map;
@@ -467,6 +509,9 @@
     state.ownerAvatarUrl = "";
     ownerAvatar.reset();
     renderMe();
+    // 刷新更新 and 已删除的群聊 go with the session too (item 72).
+    withdrawReload();
+    groupRestore.reset();
     closeSettings(false);
     closeModal();
     closePops();
@@ -507,6 +552,85 @@
   // starts XBot again. The button is the whole interface on purpose — while it
   // downloads nothing shows, and a failure only appears when someone asks.
   const updateState = { state: "", latest: "" };
+  // A newer page (item 72): the server says which build it serves (build_id
+  // on /xbot-api/session and each status read). The first one heard is the
+  // build this page was loaded from; a different one later means the server
+  // has a newer page, and the same button offers 刷新更新. Nothing reloads by
+  // itself. The desktop installer's offer (ready, manual) comes first.
+  let initialBuildId = "";
+  let webUpdateReady = false;
+  function noteBuild(id) {
+    if (typeof id !== "string" || !id) return;
+    if (!initialBuildId) { initialBuildId = id; return; }
+    if (id === initialBuildId || webUpdateReady) return;
+    webUpdateReady = true;
+    paintUpdate(updateState);
+  }
+  // Signing out: the offer goes with the session. The page itself has not
+  // changed, so the build it was loaded from is kept: the next sign-in's
+  // first read offers 刷新更新 again if the server has moved on meanwhile.
+  function withdrawReload() {
+    webUpdateReady = false;
+    paintUpdate(updateState);
+  }
+  // The open chat's unsent words, kept for the reload 刷新更新 starts
+  // (sessionStorage, this tab only): that chat opens again on boot and gets
+  // them back once, if its composer is empty then. A cat is kept by its
+  // native id too (nativeId), not only by its name: a cat renamed meanwhile
+  // still gets them, and another cat given the name of a deleted one never does.
+  const RELOAD_DRAFT = "clowder-reload-draft";
+  function reloadDraft() {
+    try {
+      const d = JSON.parse(sessionStorage.getItem(RELOAD_DRAFT) || "null");
+      if (d && (d.type === "bot" || d.type === "group") && typeof d.id === "string" && d.id && typeof d.text === "string" && d.text) {
+        return { type: d.type, id: d.id, nativeId: d.type === "bot" && typeof d.nativeId === "string" ? d.nativeId : "", text: d.text };
+      }
+    } catch (e) {}
+    return null;
+  }
+  function dropReloadDraft() {
+    try { sessionStorage.removeItem(RELOAD_DRAFT); } catch (e) {}
+  }
+  // boot: the chat the reload left, while the lists still have it (a cat by
+  // its native id when the key has one, under the name it has now); a key for
+  // a chat that is gone (or one that cannot be read) does not stay behind.
+  function reloadChat() {
+    let saved = false;
+    try { saved = sessionStorage.getItem(RELOAD_DRAFT) != null; } catch (e) {}
+    if (!saved) return null;
+    const d = reloadDraft();
+    if (d && d.type === "group" && state.groups.some((g) => g.id === d.id)) return { type: "group", id: d.id };
+    const bot = d && d.type === "bot"
+      ? state.bots.find((b) => (d.nativeId ? String(b.native_id || b.id || "") === d.nativeId : b.name === d.id))
+      : null;
+    if (bot) return { type: "bot", id: bot.name };
+    dropReloadDraft();
+    return null;
+  }
+  // selectBot / selectGroup: the chat just opened is the one the reload left.
+  // A cat with the key's name that is not the cat the words were written to
+  // (another native id) takes the key away with it; any other chat leaves it waiting.
+  function takeReloadDraft(sel) {
+    const d = reloadDraft();
+    if (!d || !sel || d.type !== sel.type) return;
+    if (d.type === "bot" && d.nativeId) {
+      if (botCatId(sel.id) !== d.nativeId) {
+        if (d.id === sel.id) dropReloadDraft();
+        return;
+      }
+    } else if (d.id !== sel.id) return;
+    dropReloadDraft();
+    if (!composerText(input)) { composerSet(d.text); syncComposer(); }
+  }
+  function reloadForUpdate() {
+    const sel = state.peer ? null : state.sel;
+    const draft = sel ? composerText(input) : "";
+    if (draft.trim()) {
+      const nativeId = sel.type === "bot" ? botCatId(sel.id) : "";
+      try { sessionStorage.setItem(RELOAD_DRAFT, JSON.stringify({ type: sel.type, id: sel.id, ...(nativeId ? { nativeId } : {}), text: draft })); } catch (e) {}
+    }
+    location.reload();
+  }
 
   function paintUpdate(st) {
     updateState.state = (st && st.state) || "";
@@ -516,9 +640,15 @@
     // "ready" is the only state worth interrupting for. A platform that
     // installs with its own installer offers the file instead.
     const offer = updateState.state === "ready" || updateState.state === "manual";
-    updateBtn.hidden = !offer;
-    if (!offer) return;
+    updateBtn.hidden = !offer && !webUpdateReady;
     const label = updateBtn.querySelector(".update-label");
+    if (!offer) {
+      if (!webUpdateReady) return;
+      label.textContent = "刷新更新";
+      updateBtn.dataset.tip = "页面有新版本，点一下刷新";
+      updateBtn.setAttribute("aria-label", "页面有新版本，点一下刷新");
+      return;
+    }
     const ready = updateState.state === "ready";
     label.textContent = ready ? "更新到 " + updateState.latest.replace(/^v/, "") : "下载新版";
     const tip = ready
@@ -534,6 +664,11 @@
   }
 
   updateBtn.addEventListener("click", async () => {
+    // 刷新更新: only on this click, with the open chat's unsent words kept.
+    if (updateState.state !== "ready" && updateState.state !== "manual") {
+      if (webUpdateReady) reloadForUpdate();
+      return;
+    }
     if (!updateState.latest) return;
     if (updateState.state === "manual") {
       // Windows: hand the installer to the browser, which downloads it.
@@ -972,6 +1107,8 @@
   const cards = window.ClowderCards;
   const notify = window.ClowderNotify;
   const ownerAvatar = window.ClowderOwnerAvatar;
+  // 已删除的群聊 in 设置 → 通用 (group-restore.js, item 72); init() after ownerAvatar's.
+  const groupRestore = window.ClowderGroupRestore;
   // 活起来 (chat-presence.js): 正在输入… in the header and on the sidebar row,
   // each cat's own colour, the seen paw and the panels' exits; init() near the end.
   const presence = window.ClowderPresence;
@@ -4621,6 +4758,8 @@
         syncComposer();
       }
     } catch (e) {}
+    // What was unsent when 刷新更新 reloaded the page in this chat (item 72).
+    takeReloadDraft(state.sel);
     state.sig = "";
     state.tab = state.tab || "profile";
     state.editOpen = false;
@@ -4659,6 +4798,7 @@
         syncComposer();
       }
     } catch (e) {}
+    takeReloadDraft(state.sel);
     const g = state.groups.find((x) => x.id === id);
     setHeader(id, g ? niceName(g.name || id) : "");
     setStatus("");
@@ -6186,6 +6326,24 @@
     if (state.sel && state.sel.type === "group" && panel.classList.contains("open")) paintPanel();
   }
 
+  // The lists read again after 找回 (group-restore.js, item 72), as
+  // refreshLists does, with the session's own requests (sessionJson): what
+  // lands after the session ended answers to no one, so a 401 from before
+  // never signs the next sign-in out and the lists from before are never
+  // drawn over its own.
+  async function refreshRestored() {
+    const gen = authGen;
+    const [data, groups] = await Promise.all([sessionJson("/xbot-api/bots"), sessionJson("/xbot-api/groups")]);
+    if (gen !== authGen) return;
+    state.bots = data.bots || [];
+    state.folders = groups.folders || [];
+    state.groups = groups.groups || [];
+    renderLists();
+    refreshBotFaces();
+    syncNoChat();
+    if (state.sel && state.sel.type === "group" && panel.classList.contains("open")) paintPanel();
+  }
+
   async function refreshNotes() {
     const data = await api("/xbot-api/notes");
     const notes = data.notes || [];
@@ -6928,6 +7086,7 @@
       state.version = session.version || "";
       state.tip = session.tip || "";
       state.app = !!session.app;
+      noteBuild(session.build_id);
       syncDevicesSession(session);
       renderMe();
       showApp();
@@ -6949,6 +7108,9 @@
     state.ownerAvatarUrl = "";
     ownerAvatar.reset();
     renderMe();
+    // 刷新更新 and 已删除的群聊 go with the owner too (item 72).
+    withdrawReload();
+    groupRestore.reset();
     try { sessionStorage.removeItem("xbot-selected-bot"); } catch (e) {}
   }
   const SIDE = { min: 240, max: 360, def: 280, snap: 200, rail: 72 };
@@ -7255,6 +7417,8 @@
     if (opening) page.focus({ preventScroll: true });
     else if (settingsNarrow.matches && !home) $("settings-back").focus({ preventScroll: true });
     if (home) return;
+    // 已删除的群聊 (group-restore.js, item 72): read only when 通用 is shown.
+    if (section === "general") groupRestore.open();
     try {
       if (section === "persona") {
         // The pane keeps its persona ID; it now lists 模板 (cat-templates.js).
@@ -7625,7 +7789,10 @@
     // carries on as usual with the remembered chat: on purpose, the line names
     // the chat that was not found, so it is never read as the one that opened.
     const linked = openLinked();
+    // 刷新更新 reloaded the page in a chat with unsent words (item 72): that chat opens again.
+    const back = linked || state.sel ? null : reloadChat();
     if (linked) await linked;
+    else if (back) await (back.type === "group" ? selectGroup(back.id) : selectBot(back.id));
     else if (!state.sel && home) await selectBot(home.name);
     else if (!state.sel) showNoChat();
     linkReady = true;
@@ -7878,6 +8045,17 @@
       return res;
     },
     explain: (e) => visibleError(e),
+  });
+  // 已删除的群聊 in 设置 → 通用 (group-restore.js, item 72): read when 通用 is
+  // shown (openSettings), each with its face as the sidebar draws it and 找回.
+  // Its requests are the session's as 头像's are (sessionFetch); a group the
+  // server has back sends the sidebar to read its lists again, with the
+  // session's requests too (refreshRestored).
+  groupRestore.init({
+    groupFace: (g) => avatar("", groupFace(g)),
+    fetch: sessionFetch,
+    explain: (e) => visibleError(e),
+    restored: () => refreshRestored().catch(() => {}),
   });
   // Desktop notifications (chat-notify.js), from the status polled above: a
   // click focuses the tab and opens that chat (and finds a request's card).
@@ -8173,6 +8351,7 @@
     state.version = (data && data.version) || "";
     state.tip = (data && data.tip) || "";
     state.app = !!data.app;
+    noteBuild(data.build_id);
     syncDevicesSession(data);
     // No model key gate: Bots run on local Agents with their own login.
     renderMe();

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { ApiError } from '../errors.js';
 import { BotBridge, encode } from '../native/bridge.js';
-import type { NativeCat } from '../native/types.js';
+import type { NativeCat, NativeThread } from '../native/types.js';
 import { agentBinding, catFaces } from '../native/agents.js';
 import { catConfigSchema, catConfiguration, sourceTemplateSchema } from '../native/cat-templates.js';
 
@@ -48,7 +48,7 @@ export function createXbotCoreRouter(bridge: BotBridge) {
     const owner_avatar_url = store.state.ownerAvatarData && store.state.ownerAvatarMime
       ? `/xbot-api/owner/avatar?t=${store.state.ownerAvatarUpdated ?? 0}`
       : '';
-    res.json({ authed: true, owner: 'local', owner_name: '你', owner_avatar_url, app: false, version, tip: '', remote: false, engine: 'clowder-ai' });
+    res.json({ authed: true, owner: 'local', owner_name: '你', owner_avatar_url, app: false, version, build_id: bridge.buildId, tip: '', remote: false, engine: 'clowder-ai' });
   });
   router.get('/bots', async (_req, res) => res.json({ bots: (await bridge.cats()).map(cat => bridge.botItem(cat)) }));
   router.get('/bots/status', async (_req, res) => res.json(await bridge.statuses()));
@@ -59,6 +59,110 @@ export function createXbotCoreRouter(bridge: BotBridge) {
     const ungrouped = cats.filter(c => !store.bot(c.id).folder).map(c => c.name);
     const groups = await Promise.all(store.state.groupThreadIds.map(id => bridge.group(id)));
     res.json({ order: store.state.folders, folders: [...folders.map(f => ({ ...f, count: f.bots.length })), { name: '', bots: ungrouped, count: ungrouped.length, ungrouped: true }], groups: groups.map(t => bridge.groupItem(t, cats)) });
+  });
+  const deletedTimestamp = (value: unknown): number => {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'string' && value) { const ms = Date.parse(value); if (Number.isFinite(ms)) return ms; }
+    return 0;
+  };
+  const deletedIso = (value: unknown): string | null => {
+    if (typeof value === 'number' && Number.isFinite(value)) return new Date(value).toISOString();
+    if (typeof value === 'string' && value) return value;
+    return null;
+  };
+  const groupOps = new Map<string, Promise<unknown>>();
+  const serializeGroup = async <T>(id: string, work: () => Promise<T>): Promise<T> => {
+    const prev = groupOps.get(id);
+    const turn = (prev ?? Promise.resolve()).catch(() => {}).then(work);
+    groupOps.set(id, turn);
+    try { return await turn; } finally { if (groupOps.get(id) === turn) groupOps.delete(id); }
+  };
+  const isKnownBotGroup = (thread: NativeThread): boolean => (
+    store.state.groupThreadIds.includes(thread.id)
+    || (store.state.deletedGroupThreadIds?.includes(thread.id) ?? false)
+    || Object.hasOwn(store.state.groupProjects, thread.id)
+    || bridge.workspaces.isGroupProjectPath(thread.projectPath)
+  );
+  const trackDeletedGroup = (id: string) => {
+    const deleted = store.state.deletedGroupThreadIds ?? [];
+    if (!deleted.includes(id)) {
+      deleted.push(id);
+      store.state.deletedGroupThreadIds = deleted;
+      return true;
+    }
+    return false;
+  };
+  router.get('/groups/deleted', async (_req, res) => {
+    const [{ threads }, cats] = await Promise.all([
+      native.request<{ threads: NativeThread[] }>('/api/threads?deleted=true'),
+      bridge.cats(),
+    ]);
+    const activeIds = new Set(store.state.groupThreadIds);
+    const seen = new Set<string>();
+    const recoverable: NativeThread[] = [];
+    for (const t of threads) {
+      if (seen.has(t.id) || !isKnownBotGroup(t)) continue;
+      seen.add(t.id);
+      recoverable.push(t);
+    }
+    // Recover any group tracked in deletedGroupThreadIds whose native restore succeeded
+    // before a prior confirmation read failed (no longer listed under ?deleted=true).
+    const unconfirmed = (store.state.deletedGroupThreadIds ?? []).filter(id => !activeIds.has(id) && !seen.has(id));
+    if (unconfirmed.length) {
+      const extra = await Promise.all(unconfirmed.map(id => bridge.thread(id).catch(err => {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
+      })));
+      for (const t of extra) {
+        if (t && !seen.has(t.id)) {
+          seen.add(t.id);
+          recoverable.push(t);
+        }
+      }
+    }
+    const groups = recoverable
+      .sort((a, b) => {
+        const diff = deletedTimestamp(b.deletedAt) - deletedTimestamp(a.deletedAt);
+        return diff !== 0 ? diff : (b.createdAt ?? 0) - (a.createdAt ?? 0);
+      })
+      .map(t => ({ ...bridge.groupItem(t, cats), deleted_at: deletedIso(t.deletedAt) }));
+    res.json({ groups });
+  });
+  router.post('/groups/:id/restore', async (req, res) => {
+    const id = req.params.id;
+    res.json(await serializeGroup(id, async () => {
+      const cats = await bridge.cats();
+      const isTracked = store.state.groupThreadIds.includes(id);
+      if (isTracked) {
+        const active = await bridge.thread(id);
+        if (!active.deletedAt) return { status: 'ok', group: bridge.groupItem(active, cats) };
+      }
+      const { threads } = await native.request<{ threads: NativeThread[] }>('/api/threads?deleted=true');
+      const target = threads.find(t => t.id === id);
+      if (!target) {
+        const existing = await bridge.thread(id).catch(() => null);
+        if (existing && !existing.deletedAt && isKnownBotGroup(existing)) {
+          if (!store.state.groupThreadIds.includes(existing.id)) store.state.groupThreadIds.push(existing.id);
+          if (store.state.deletedGroupThreadIds?.length) {
+            store.state.deletedGroupThreadIds = store.state.deletedGroupThreadIds.filter(tid => tid !== existing.id);
+          }
+          store.save();
+          return { status: 'ok', group: bridge.groupItem(existing, cats) };
+        }
+        throw new ApiError(404, '找不到这个已删除的群聊');
+      }
+      if (!isKnownBotGroup(target)) throw new ApiError(404, '找不到这个已删除的群聊');
+      if (trackDeletedGroup(target.id)) store.save();
+      await native.request(`/api/threads/${encode(id)}/restore`, { method: 'POST', body: {} });
+      const restored = await bridge.thread(id).catch(() => null);
+      if (!restored || restored.deletedAt) throw new ApiError(502, '没能确认群聊是否已找回，请刷新后查看');
+      if (!store.state.groupThreadIds.includes(restored.id)) store.state.groupThreadIds.push(restored.id);
+      if (store.state.deletedGroupThreadIds?.length) {
+        store.state.deletedGroupThreadIds = store.state.deletedGroupThreadIds.filter(tid => tid !== restored.id);
+      }
+      store.save();
+      return { status: 'ok', group: bridge.groupItem(restored, cats) };
+    }));
   });
   router.get('/notes', (_req, res) => res.json({ notes: [] }));
   router.post('/notes/read', (_req, res) => res.json({ status: 'ok' }));
@@ -151,8 +255,7 @@ export function createXbotCoreRouter(bridge: BotBridge) {
     if (!store.state.groupThreadIds.includes(thread.id)) { store.state.groupThreadIds.push(thread.id); store.save(); }
     res.status(201).json(bridge.groupItem(thread, members));
   });
-  // One member edit of a group at a time: each works from the roster native has at that moment.
-  const groupEdits = new Map<string, Promise<unknown>>();
+  // One edit, delete, or restore of a group at a time: each works from the state native has at that moment.
   router.patch('/groups/:name', async (req, res) => {
     const names = z.array(z.string()).min(1).max(10);
     const input = z.object({ name: groupTitle.optional(), members: z.array(z.string()).min(2).max(10).optional(), add: names.optional(), remove: names.optional() }).strict()
@@ -201,20 +304,24 @@ export function createXbotCoreRouter(bridge: BotBridge) {
       await native.request(`/api/threads/${encode(thread.id)}`, { method: 'PATCH', body: update });
       return { ...bridge.groupItem(await bridge.thread(thread.id), await bridge.cats()), name: input.name ?? thread.title ?? '群聊' };
     };
-    const turn = (groupEdits.get(id) ?? Promise.resolve()).catch(() => {}).then(edit);
-    groupEdits.set(id, turn);
-    try { res.json(await turn); } finally { if (groupEdits.get(id) === turn) groupEdits.delete(id); }
+    res.json(await serializeGroup(id, edit));
   });
   router.delete('/groups/:name', async (req, res) => {
     if (store.state.folders.includes(req.params.name)) {
       store.state.folders = store.state.folders.filter(n => n !== req.params.name);
       for (const meta of Object.values(store.state.bots)) if (meta.folder === req.params.name) delete meta.folder;
+      store.save();
     } else {
       const thread = await bridge.group(req.params.name);
-      await native.request(`/api/threads/${encode(thread.id)}`, { method: 'DELETE' });
-      store.state.groupThreadIds = store.state.groupThreadIds.filter(id => id !== thread.id);
+      await serializeGroup(thread.id, async () => {
+        if (!store.state.groupThreadIds.includes(thread.id)) throw new ApiError(404, '找不到这个群聊');
+        await native.request(`/api/threads/${encode(thread.id)}`, { method: 'DELETE' });
+        store.state.groupThreadIds = store.state.groupThreadIds.filter(id => id !== thread.id);
+        trackDeletedGroup(thread.id);
+        store.save();
+      });
     }
-    store.save(); res.json({ status: 'ok' });
+    res.json({ status: 'ok' });
   });
   const validateAvatar = (bytes: Buffer, mime: string) => {
     if (bytes.length > 2 * 1024 * 1024 || bytes.length < 12) throw new ApiError(400, '头像必须是 2 MB 以内的有效图片');

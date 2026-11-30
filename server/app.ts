@@ -23,14 +23,14 @@ import { nativeDataDir, productDataFile } from '../shared/data-location.mjs';
 const root = resolve(import.meta.dirname, '..');
 
 /** `computer`: the desktop driver behind 「这台电脑」. Left out, the feature is absent (tests and the preview name their own). */
-export function createApp(options: { dataFile?: string; native?: NativeTransport; staticDir?: string; workspace?: string; allowedOrigins?: string[]; computer?: ComputerDriver; appIcons?: AppIcons } = {}) {
+export function createApp(options: { dataFile?: string; native?: NativeTransport; staticDir?: string; workspace?: string; allowedOrigins?: string[]; computer?: ComputerDriver; appIcons?: AppIcons; buildId?: string } = {}) {
   const port = Number(process.env.PORT || 3210);
   const origins = new Set(options.allowedOrigins ?? [`http://127.0.0.1:${port}`, `http://localhost:${port}`, 'http://127.0.0.1:5173', 'http://localhost:5173']);
   const native = options.native ?? new NativeClient(`http://127.0.0.1:${process.env.BOT_NATIVE_PORT || 4331}`, `http://127.0.0.1:${port}`);
   const store = new ProductStore(options.dataFile ?? productDataFile(root));
   const workspace = options.workspace ?? resolve(nativeDataDir(root), 'workspace');
   const legacyTemplateFile = options.workspace || !options.native ? join(workspace, '.cat-cafe', 'bot-cat-templates.json') : undefined;
-  const bridge = new BotBridge(native, store, workspace, options.computer, legacyTemplateFile);
+  const bridge = new BotBridge(native, store, workspace, options.computer, legacyTemplateFile, options.buildId);
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {

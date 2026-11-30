@@ -378,6 +378,15 @@
 
 **前端**：已完成并合入（第 74 项，`278344e8`）：由本机 Claude Code（`claude-opus-5-5`，xhigh）实现。`chat-presence*` 在群聊两只及以上猫同时输入时点名最多两只并辅以「等 N 只」（动作相同时共享具体步骤词）；`chat-live*` 在进行中回复上保留已观测 `catName` 防止中途删猫露出首中署名，并在节点重排前加 `.lv-still`、优先使用 `moveBefore` 避免重播入场与打字动画；`colors.js` 监听 `storage` 事件按存储最新值跨标签页同步配色而不回写；`theme-lab/lab.js` 与 `chat-presence.js` 在试用样式变更时重算表面与猫名颜色。经过 Codex（`gpt-6-astra`，xhigh）两轮只读检视，第 1 轮迟到 `storage` 事件覆盖问题已修正，第 2 轮零新增问题。全量相关测试通过。
 
+<a id="round-38"></a>
+### 第 38 轮 · 页面更新保留草稿刷新与已删群聊找回（2026-11-30）
+
+**内容**：推进并完成待办 `T-36` 与 `T-14`。让升级前已打开的旧网页在检测到新前端构建时主动提示并保留输入框草稿刷新；补齐已删除群聊的列出与找回入口，不新增补丁或第二套会话状态机。
+
+**后端（适配层）**：已完成并合入（`2232f55f`）：`computeBuildId()` 对前端资源生成确定性 `build_id` 并附在 `/xbot-api/session`、`/status` 与 `/bots/status` 上；新增 `GET /xbot-api/groups/deleted` 与 `POST /xbot-api/groups/:id/restore`，直接对接未打补丁原生 `GET /api/threads?deleted=true` 与 `POST /api/threads/:id/restore`，并与群 `PATCH`/`DELETE` 共用 `serializeGroup` 并发锁，经 `groupProjects` 与 `deletedGroupThreadIds` 识别曾登记的群会话，恢复后二次校验原生确认才返回成功。详见 [接口范围](../xbot-api.md)。
+
+**前端**：已完成并合入（第 72 项，`2232f55f`）：由本机 Claude Code（`claude-opus-5-5`，xhigh）实现。网页模式在轮询读到 `build_id` 变化时复用侧栏底端 `#update` 条展示「刷新更新」，点击或刷新前把当前未发草稿暂存 `sessionStorage`（单聊带原生猫 ID 防止同名替换串草稿）并在重载后回填；新增按需挂载的 `group-restore.js`，在「设置 › 通用」有已删群时展示标题、有效成员与删除时间并支持一键「找回」（无已删群时整块隐藏），同时更新资料页删群确认文案。经过 Codex（`gpt-6-astra`，xhigh）两轮只读检视，9 条并发与焦点边界全部修正。全量相关测试通过。
+
 ## 部署记录
 
 部署的做法在 [验证环境与部署](../operations.md)。第 17、18 轮的部署、2026-11-26 日常实例换引擎和 2026-11-27 部署「同一时间只有一只猫」只写在上面各轮自己的记录里，换引擎的经过另见 [上游维护记录](upstream-records.md)。

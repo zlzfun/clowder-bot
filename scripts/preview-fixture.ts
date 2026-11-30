@@ -174,7 +174,10 @@ export class PreviewNative extends NativeFixture {
     }
     if (url.pathname === '/api/cats/runtime-models') return done({ status: 'live', models: [{ value: 'default', label: '默认', efforts: ['low', 'medium', 'high'].map(value => ({ value, label: value })) }] });
     if (parts[2] === 'cats' && parts[3] && parts.length === 4 && method === 'DELETE') { this.cats = this.cats.filter(cat => cat.id !== parts[3]); return done({ status: 'ok' }); }
-    if (parts[2] === 'threads' && parts[3] && parts.length === 4 && method === 'DELETE') { this.threads.delete(parts[3]); return done({ status: 'ok' }); }
+    if (parts[2] === 'threads' && parts[3] && parts.length === 4 && method === 'DELETE') {
+      if ([...this.turns.values()].some(turn => turn.threadId === parts[3])) throw new ApiError(409, '猫猫正在工作中');
+      return done(await super.request(path, options));
+    }
     if (url.pathname === '/api/approval-hub/pending') return done({ items: this.hub.filter(item => item.resolution === 'open'),
       manifest: [{ id: 'F221', decisionEndpointBase: '/api/taste-proposals' }, { id: 'F139', decisionEndpointBase: '/api/schedule-proposals' }, { id: 'F231', decisionEndpointBase: '/api/profile-updates' }] });
     const decision = /^\/api\/(?:taste-proposals|schedule-proposals|profile-updates)\/([^/]+)\/(approve|reject)$/.exec(url.pathname);
@@ -220,14 +223,14 @@ export class PreviewNative extends NativeFixture {
     }
     // The engine's read-only routing preview, by the same rule this stand-in routes a message with (below).
     if (url.pathname === '/api/routing/preview' && method === 'POST') {
-      const thread = this.threads.get(body.threadId); if (!thread) throw new ApiError(404, 'Thread not found');
+      const thread = this.threads.get(body.threadId); if (!thread || thread.deletedAt) throw new ApiError(404, 'Thread not found');
       const members = (thread.preferredCats ?? []).map(id => this.cats.find(cat => cat.id === id)).filter((cat): cat is NativeCat => !!cat);
       const named = members.filter(cat => String(body.content).includes('@' + cat.name)), all = /大家|@all|@全体/.test(String(body.content));
       return done(all || named.length ? { targetCats: (all ? members : named).map(cat => cat.id), reason: { kind: 'current_message_mentions' } }
         : { targetCats: this.taker(this.messages.get(thread.id) ?? [], members).map(cat => cat.id), reason: { kind: 'recent_replier' } });
     }
     if (url.pathname === '/api/messages' && method === 'POST') {
-      const thread = this.threads.get(body.threadId); if (!thread) throw new ApiError(404, 'Missing thread');
+      const thread = this.threads.get(body.threadId); if (!thread || thread.deletedAt) throw new ApiError(404, 'Missing thread');
       const list = this.messages.get(thread.id) ?? []; this.messages.set(thread.id, list);
       const user: NativeMessage = { id: this.id(), type: 'user', catId: null, timestamp: Date.now(), content: body.content, ...(body.replyTo ? { replyTo: body.replyTo } : {}),
         // What the owner attached travels with the message, as native keeps it.
@@ -501,9 +504,10 @@ let plays = new Map<string, { line: string; cat?: string; group?: string }>();
 // What this is, readable without changing anything: a tool that clicks through the staged chats (scripts/showcase-shots.mjs)
 // asks here first, so it can never be pointed at a real instance; the guide asks whether the staged chats are behind it.
 runtime.app.get('/__preview', (_req, res) => res.json({ preview: true, scene: showcase ? 'showcase' : 'plain', staged: plays.size > 0,
-  zone: Intl.DateTimeFormat().resolvedOptions().timeZone, plays: [...plays.keys()], cats: native.cats.map(cat => cat.name), computer: computer.mode, agents: agentsLabel() }));
+  zone: Intl.DateTimeFormat().resolvedOptions().timeZone, plays: [...plays.keys()], cats: native.cats.map(cat => cat.name), computer: computer.mode, agents: agentsLabel(), buildId: runtime.bridge.buildId }));
 runtime.app.post('/__preview', async (req, res) => {
   const input = req.body ?? {};
+  if (typeof input.buildId === 'string' && input.buildId.trim()) runtime.bridge.buildId = input.buildId.trim();
   if (input.agents !== undefined) {
     const resolved = resolveAgents(input.agents, native.runtimes);
     if (!resolved) return res.status(400).json({ error: 'agents: ' + Object.keys(agentSets).join(' | ') + ' or {codex|claude|kimi: configured|login_required|unknown|not_installed}' });
@@ -544,7 +548,7 @@ runtime.app.post('/__preview', async (req, res) => {
     try { await (cat ? runtime.bridge.direct(cat).then(thread => runtime.bridge.send(thread, { text: target.line }, cat)) : runtime.bridge.send(group!, { text: target.line })); }
     catch (error) { return res.status(502).json({ error: 'play: ' + (error instanceof Error ? error.message : 'not sent') }); }
   }
-  res.json({ agents: agentsLabel(), speed: native.speed, approvals: native.hubFails ? 'failing' : 'working', cats: native.cats.map(cat => cat.name), computer: computer.mode });
+  res.json({ agents: agentsLabel(), speed: native.speed, approvals: native.hubFails ? 'failing' : 'working', cats: native.cats.map(cat => cat.name), computer: computer.mode, buildId: runtime.bridge.buildId });
 });
 // The illustrated guide to what the app can do (showcase/), next to the staged chats it points at.
 if (existsSync(join(root, 'showcase'))) runtime.app.use('/tour', express.static(join(root, 'showcase'), { etag: false, lastModified: false, setHeaders: res => res.setHeader('Cache-Control', 'no-store') }));

@@ -34,6 +34,7 @@ interface ProductState {
   version: 1;
   bots: Record<string, BotPresentation>;
   groupThreadIds: string[];
+  deletedGroupThreadIds?: string[];
   folders: string[];
   deviceName?: string;
   ownerAvatarData?: string;
@@ -62,7 +63,7 @@ const presentationSchema = z.object({
     lastReadMessageId: z.string().optional(),
     sourceTemplate: z.object({ id: z.string(), revision: z.number().int().nonnegative(), name: z.string() }).strict().optional(),
   }).strict()),
-  groupThreadIds: z.array(z.string()), folders: z.array(z.string()), deviceName: z.string().optional(),
+  groupThreadIds: z.array(z.string()), deletedGroupThreadIds: z.array(z.string()).default([]), folders: z.array(z.string()), deviceName: z.string().optional(),
   ownerAvatarData: z.string().min(1).optional(),
   ownerAvatarMime: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']).optional(),
   ownerAvatarUpdated: z.number().finite().nonnegative().optional(),
@@ -88,7 +89,7 @@ export class ProductStore {
         throw new Error('Unsupported presentation store. Legacy state.json must be migrated explicitly.');
       }
       this.state = parsed.data;
-    } else this.state = { version: 1, bots: {}, groupThreadIds: [], folders: [], messageRefs: {}, projects: [], groupProjects: {}, files: {}, readCursors: {} };
+    } else this.state = { version: 1, bots: {}, groupThreadIds: [], deletedGroupThreadIds: [], folders: [], messageRefs: {}, projects: [], groupProjects: {}, files: {}, readCursors: {} };
   }
   /** Counts new message references, so a read that added none need not rewrite the file. */
   references = 0;
