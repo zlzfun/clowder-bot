@@ -506,3 +506,338 @@ test('item 51, review: the drawer form starts below the chat\'s header at every 
   assert.match(read('client/public/cafe-theme.css'), /\.top-title\.on,\n\.top-title\.on:hover:not\(:disabled\) \{ background: transparent; z-index: 27; \}/);
   assert.match(appCss, /\.panel-scrim \{\n {2}position: absolute; inset: 0; z-index: 28;/);
 });
+
+// ---------------------------------------------------------------- item 69
+// The chat's header as index.html has it (the chip, 更新 and ⋯ in .top-inner),
+// the drawer's scrim beside the panel, the panel's head (.panel-head > .phdr
+// with the portrait's 编辑资料 in .id and the × in .acts, profile.js and
+// app.js), and the shell's part as app.js has it:
+// the chip's own click (togglePanel, bound before init), the same function as
+// the module's toggle(), and changed() showing or hiding the scrim (syncBackdrop).
+// fake-dom.ts dispatches with bubbling only; here listeners added with capture
+// are kept apart and an event runs the capture phase first, from the document
+// down to the target, then bubbles back up, as a browser does.
+type Heard = { el: Any; type: string; fn: (ev: Any) => void; capture: boolean };
+function header(opts: Opts & { mo?: boolean } = {}) {
+  const doc = new Doc();
+  const heard: Heard[] = [];
+  const phased = (target: Any) => {
+    target.addEventListener = (type: string, fn: (ev: Any) => void, o?: Any) => { heard.push({ el: target, type, fn, capture: o === true || !!(o && o.capture) }); };
+    return target;
+  };
+  phased(doc);
+  const h = (tag: string, cls = '', id = '') => { const e = phased(doc.createElement(tag)); if (cls) e.className = cls; if (id) e.id = id; return e; };
+  const main = h('main', 'main'), chat = h('div', 'chat'), top = h('header', 'top'), inner = h('div', 'top-inner');
+  const chip = h('button', 'top-title', 'head-chip'), update = h('button', 'update-btn', 'update'), more = h('button', 'icon-btn ch-more');
+  const thread = h('div', 'thread', 'thread'), scrim = h('div', 'panel-scrim', 'panel-scrim');
+  const panel = h('aside', 'panel' + (opts.open ? ' open' : ''), 'panel');
+  const phead = h('div', 'panel-head', 'panel-head'), phdr = h('header', 'phdr'), ident = h('div', 'id', 'panel-ident');
+  const edit = h('button', 'pf-edit'), acts = h('div', 'acts', 'panel-actions'), shut = h('button', 'icon-btn');
+  const body = h('div', 'panel-body', 'panel-body');
+  scrim.hidden = !opts.open;
+  inner.append(chip, update, more); top.append(inner); chat.append(top, thread);
+  ident.append(edit); acts.append(shut); phdr.append(ident, acts); phead.append(phdr); panel.append(phead, body);
+  main.append(chat, scrim, panel);
+  doc.body.append(main);
+  Object.assign(main, { clientWidth: opts.card ?? 1152 });
+  Object.assign(panel, { offsetWidth: opts.panel ?? 384 });
+  const sized: Array<{ target: Any; cb: () => void }> = [];
+  class FakeSize { constructor(private cb: () => void) {} observe(target: Any) { sized.push({ target, cb: this.cb }); } }
+  const watched: Array<{ target: Any; cb: () => void; filter: string[] }> = [];
+  class FakeMutations { constructor(private cb: () => void) {} observe(target: Any, o: Any) { watched.push({ target, cb: this.cb, filter: o.attributeFilter }); } }
+  const listeners: Record<string, () => void> = {};
+  const window: Any = {
+    innerWidth: opts.viewport ?? 1440,
+    addEventListener: (type: string, fn: () => void) => { listeners[type] = fn; },
+    getSelection: () => ({ isCollapsed: true, toString: () => '' }),
+    ResizeObserver: FakeSize,
+    ...(opts.mo === false ? {} : { MutationObserver: FakeMutations }),
+  };
+  vm.runInNewContext(read('client/public/chat-panel.js'), { window, document: doc });
+  const P = window.ClowderPanel;
+  const log: string[] = [];
+  // The scrim's hidden attribute, as the browser tells a MutationObserver of it.
+  const setHidden = (v: boolean) => {
+    if (scrim.hidden === v) return;
+    scrim.hidden = v;
+    for (const w of watched) if (w.target === scrim && w.filter.includes('hidden')) w.cb();
+  };
+  const syncBackdrop = () => setHidden(!(panel.classList.contains('open') && !P.beside()));
+  // app.js's togglePanel through panelOpen: the open state through moved(), then the scrim.
+  const toggle = () => {
+    log.push('toggle');
+    const open = !panel.classList.contains('open');
+    P.moved(() => panel.classList.toggle('open', open));
+    syncBackdrop();
+  };
+  chip.addEventListener('click', toggle);
+  more.addEventListener('click', (ev: Any) => { ev.stopPropagation(); log.push('more'); });
+  update.addEventListener('click', () => log.push('update'));
+  edit.addEventListener('click', () => log.push('edit'));
+  shut.addEventListener('click', () => { log.push('×'); P.moved(() => panel.classList.remove('open')); syncBackdrop(); });
+  P.init({
+    main, panel, thread, chip,
+    open: () => panel.classList.contains('open'),
+    keep: () => () => {},
+    changed: (now: boolean) => { log.push('changed:' + now + (scrim.classList.contains('pb-instant') ? ':instant' : '')); syncBackdrop(); },
+    toggle,
+    peer: () => !!opts.peer,
+  });
+  log.length = 0;
+  const fire = (target: Any, type: string, init: Record<string, unknown> = {}) => {
+    const path: Any[] = [];
+    for (let n = target; n; n = n.parent) path.unshift(n);
+    const nodes = [doc, ...path];
+    let stopped = false, now = false, prevented = false;
+    const ev: Any = {
+      type, target, ...init,
+      stopPropagation() { stopped = true; }, stopImmediatePropagation() { stopped = now = true; },
+      preventDefault() { prevented = true; }, get defaultPrevented() { return prevented; },
+    };
+    const run = (n: Any, capture: boolean) => {
+      for (const l of heard.filter((x) => x.el === n && x.type === type && x.capture === capture)) { if (now) return; ev.currentTarget = n; l.fn(ev); }
+    };
+    for (const n of nodes) { if (stopped) break; run(n, true); }
+    for (const n of [...nodes].reverse()) { if (stopped) break; run(n, false); }
+    return ev;
+  };
+  // A click of the mouse at a spot (its detail counts the clicks there).
+  const click = (target: Any, x: number, y: number, detail = 1) => fire(target, 'click', { detail, clientX: x, clientY: y, button: 0 });
+  const card = (width: number, viewport = window.innerWidth) => {
+    main.clientWidth = width; window.innerWidth = viewport;
+    for (const o of sized) if (o.target === main) o.cb();
+  };
+  const open = () => panel.classList.contains('open');
+  const armed = () => main.classList.contains('pb-reclick');
+  return { doc, main, chat, top, inner, chip, update, more, thread, scrim, panel, phead, phdr, ident, edit, acts, shut, body, P, log, fire, click, card, open, armed, listeners, setHidden, toggle, watched };
+}
+
+test('item 69: beside the chat, a second click where the chip was closes the panel the chip opened — the header has re-centred and the chip moved from under the pointer, so whatever is there now (the header\'s blank, 更新, ⋯) gets nothing; where the chip is still there its own click closes it, once', () => {
+  const s = header({ card: 1152 });
+  assert.equal(s.P.beside(), true);
+  for (const [what, spot] of [['⋯', s.more], ['the header\'s blank row', s.inner], ['the header itself', s.top], ['更新', s.update]] as Array<[string, Any]>) {
+    s.log.length = 0;
+    s.click(s.chip, 600, 28);
+    assert.equal(s.open(), true, 'the chip opened it');
+    assert.equal(s.armed(), true, 'the header and the panel\'s head are no window drag area meanwhile (pb-reclick on the card)');
+    const ev = s.click(spot, 602, 30);
+    assert.equal(s.open(), false, what + ': closed again');
+    assert.deepEqual(s.log, ['toggle', 'toggle'], what + ': its own click never runs');
+    assert.equal(ev.defaultPrevented, true);
+    assert.equal(s.armed(), false);
+    // Closed now, the same spot is itself again.
+    s.click(s.more, 602, 30);
+    assert.equal(s.open(), false);
+    assert.equal(s.log.at(-1), 'more', 'nothing is waiting for a second click any more');
+  }
+  // The chip still under the pointer (a short name, the header barely moved): its own click closes, and only it.
+  s.log.length = 0;
+  s.click(s.chip, 600, 28);
+  const own = s.click(s.chip, 600, 28, 1);
+  assert.deepEqual(s.log, ['toggle', 'toggle'], 'toggled once each: opened, then closed — never twice for one click');
+  assert.equal(own.defaultPrevented, false, 'the chip\'s own click, as ever');
+  assert.equal(s.open(), false);
+  assert.equal(s.armed(), false, 'closing sets nothing');
+  // A double click whose second half lands where the chip was: opened, then closed.
+  s.log.length = 0;
+  s.click(s.chip, 600, 28, 1);
+  s.click(s.more, 600, 28, 2);
+  assert.deepEqual(s.log, ['toggle', 'toggle']);
+  assert.equal(s.open(), false);
+});
+
+test('item 69: the second click is only the same spot, right after — the pointer moving more than 6px (even back again), a press or click outside the header and the panel, a key, the panel opening or closing, the mode or the window changing end it; a jitter of a few px keeps it; the keyboard\'s and a script\'s click (no position) never set it, nor the drawer, a disabled chip or the two-cat exchange', () => {
+  const s = header({ card: 1152 });
+  const reset = () => { if (s.open()) s.toggle(); s.log.length = 0; };
+  // A jitter keeps it; the pointer moving away ends it, even when it comes back to the spot.
+  s.click(s.chip, 600, 28);
+  s.fire(s.inner, 'pointermove', { clientX: 604, clientY: 32 });
+  s.fire(s.inner, 'mousemove', { clientX: 596, clientY: 25 });
+  assert.equal(s.armed(), true, 'within 6px: still the same spot');
+  s.fire(s.more, 'pointermove', { clientX: 607, clientY: 28 });
+  assert.equal(s.armed(), false, 'moved 7px: an intention, not a jitter');
+  s.fire(s.more, 'pointermove', { clientX: 600, clientY: 28 });
+  s.click(s.more, 600, 28);
+  assert.deepEqual(s.log, ['toggle', 'more'], 'back on ⋯ after moving away: ⋯ opens its menu, the panel stays');
+  assert.equal(s.open(), true);
+  // A click elsewhere with no move heard before it (a tap): not the same spot.
+  reset();
+  s.click(s.chip, 600, 28);
+  s.click(s.more, 640, 28);
+  assert.deepEqual(s.log, ['toggle', 'more'], 'a click 40px away is ⋯\'s');
+  assert.equal(s.armed(), false);
+  for (const [what, end] of [
+    ['mousemove away', () => s.fire(s.thread, 'mousemove', { clientX: 600, clientY: 300 })],
+    ['a press outside the header and the panel', () => s.fire(s.thread, 'pointerdown', { clientX: 600, clientY: 28 })],
+    ['a click outside the header and the panel', () => s.click(s.thread, 600, 28)],
+    ['a press in the header elsewhere', () => s.fire(s.inner, 'pointerdown', { clientX: 700, clientY: 28 })],
+    ['a press in the panel elsewhere', () => s.fire(s.body, 'pointerdown', { clientX: 900, clientY: 300 })],
+    ['a key', () => s.fire(s.doc.body, 'keydown', { key: 'Tab' })],
+    ['the window resized', () => s.listeners.resize!()],
+    ['the panel closed and opened by the ×, Escape or ⌘\\', () => { s.P.moved(() => s.panel.classList.remove('open')); s.P.moved(() => s.panel.classList.add('open')); }],
+  ] as Array<[string, () => void]>) {
+    reset();
+    s.click(s.chip, 600, 28);
+    assert.equal(s.armed(), true, what);
+    end();
+    assert.equal(s.armed(), false, what + ' ends it');
+    assert.equal(s.open(), true, what);
+    s.log.length = 0;
+    s.click(s.more, 600, 28);
+    assert.deepEqual(s.log, ['more'], what + ': ⋯ is ⋯ again');
+  }
+  // The room going while it is set: the drawer now, and back beside, the spot means nothing.
+  reset();
+  s.click(s.chip, 600, 28);
+  s.card(736);
+  assert.equal(s.armed(), false, 'the mode changed');
+  s.card(1152);
+  s.log.length = 0;
+  s.click(s.more, 600, 28);
+  assert.deepEqual(s.log, ['more']);
+  // Enter or Space on the chip, or a script's click: no position, nothing set (focus stays on the chip, which did not move for it).
+  reset();
+  s.click(s.chip, 0, 0, 0);
+  assert.equal(s.open(), true);
+  assert.equal(s.armed(), false, 'a click with no position');
+  s.click(s.more, 0, 0, 0);
+  assert.deepEqual(s.log, ['toggle', 'more']);
+  // Not set while the panel is the drawer: the chip stays in view under the scrim (item 51, review), whose click closes.
+  const d = header({ card: 700 });
+  d.click(d.chip, 400, 28);
+  assert.equal(d.open(), true);
+  assert.equal(d.armed(), false, 'the drawer does not move the chip');
+  // The chip disabled meanwhile (the chat gone, the two-cat exchange): the second click is not the chip's.
+  reset();
+  s.click(s.chip, 600, 28);
+  s.chip.disabled = true;
+  s.click(s.more, 600, 28);
+  assert.deepEqual(s.log, ['toggle', 'more']);
+  assert.equal(s.open(), true);
+  s.chip.disabled = false;
+  const peer = header({ card: 1152, peer: true });
+  peer.click(peer.chip, 600, 28);
+  peer.click(peer.more, 600, 28);
+  assert.deepEqual(peer.log, ['toggle', 'more'], 'not in the read-only exchange between two cats');
+  // Nothing set when the click on the chip closed it.
+  reset();
+  s.toggle();
+  s.log.length = 0;
+  s.click(s.chip, 600, 28);
+  assert.equal(s.open(), false);
+  assert.equal(s.armed(), false);
+});
+
+test('item 69 review: where the card is only a little wider than the line (1100×720 with the 280px sidebar: 812px), the chip\'s right side is over the panel\'s head once it opens beside the chat — a second click there (编辑资料, the head\'s blank, its ×, the panel itself) closes the panel and what is there gets nothing; moved away, or a tap elsewhere, 编辑资料 is itself; at the spot elsewhere in the card, nothing is taken', () => {
+  const s = header({ card: 812 });
+  assert.equal(s.P.beside(), true, '812 - 384 = 428: beside');
+  for (const [what, spot] of [['编辑资料', s.edit], ['the panel head\'s blank', s.phdr], ['its row', s.ident], ['the panel\'s ×', s.shut], ['the panel itself', s.panel]] as Array<[string, Any]>) {
+    s.log.length = 0;
+    s.click(s.chip, 780, 28);
+    assert.equal(s.open(), true, what + ': the chip opened it');
+    assert.equal(s.armed(), true);
+    // The press first, as a mouse gives it: at the spot, in the panel, it keeps it.
+    s.fire(spot, 'pointerdown', { clientX: 781, clientY: 29 });
+    assert.equal(s.armed(), true, what + ': the press at the spot');
+    const ev = s.click(spot, 781, 29);
+    assert.equal(s.open(), false, what + ': closed again');
+    assert.deepEqual(s.log, ['toggle', 'toggle'], what + ': its own click never runs (编辑资料 does not open)');
+    assert.equal(ev.defaultPrevented, true);
+    assert.equal(s.armed(), false);
+  }
+  // Moved away more than 6px first: 编辑资料 is 编辑资料, and the panel stays open.
+  s.log.length = 0;
+  s.click(s.chip, 780, 28);
+  s.fire(s.edit, 'pointermove', { clientX: 788, clientY: 28 });
+  assert.equal(s.armed(), false, 'moved 8px');
+  s.fire(s.edit, 'pointerdown', { clientX: 788, clientY: 28 });
+  s.click(s.edit, 788, 28);
+  assert.deepEqual(s.log, ['toggle', 'edit']);
+  assert.equal(s.open(), true);
+  // A tap elsewhere in the panel's head (no move heard before it): its own.
+  s.toggle();
+  s.log.length = 0;
+  s.click(s.chip, 780, 28);
+  s.click(s.edit, 820, 40);
+  assert.deepEqual(s.log, ['toggle', 'edit'], 'a click 42px away is 编辑资料\'s');
+  // At the spot, but in the card outside the header and the panel: it ends there, and the click is not taken.
+  s.toggle();
+  s.log.length = 0;
+  s.click(s.chip, 780, 28);
+  const t = s.click(s.thread, 780, 28);
+  assert.equal(t.defaultPrevented, false);
+  assert.equal(s.open(), true);
+  assert.equal(s.armed(), false);
+});
+
+test('item 69: an open panel that becomes the drawer because the room went shows its scrim at once (pb-instant, set before the shell shows it), at any width; the class goes before the scrim does when the room comes back, when the owner opens or closes the panel (the drawer fades in and out as ever) and when the scrim is hidden any other way; closed, narrowing sets nothing', () => {
+  const s = header({ card: 1152, open: true });
+  assert.equal(s.scrim.hidden, true, 'beside the chat: no scrim');
+  assert.ok(s.watched.some((w) => w.target === s.scrim), 'it watches the scrim\'s hidden attribute');
+  s.card(736);
+  assert.deepEqual(s.log, ['changed:false:instant'], 'set before the shell shows the scrim');
+  assert.equal(s.scrim.hidden, false);
+  assert.equal(s.scrim.classList.contains('pb-instant'), true, 'there at once: no fade in on the way across the line');
+  s.card(700);
+  assert.equal(s.scrim.classList.contains('pb-instant'), true, 'kept while the scrim is there (taking it away would start the fade)');
+  // The room comes back: gone before the scrim hides (its fade out is chat-presence.js\'s copy, item 33).
+  s.log.length = 0;
+  s.card(1152);
+  assert.deepEqual(s.log, ['changed:true']);
+  assert.equal(s.scrim.hidden, true);
+  assert.equal(s.scrim.classList.contains('pb-instant'), false);
+  // Narrowed again, then the owner closes the drawer and opens it: it fades in, as a drawer opened does.
+  s.card(736);
+  assert.equal(s.scrim.classList.contains('pb-instant'), true);
+  s.toggle();
+  assert.equal(s.open(), false);
+  assert.equal(s.scrim.classList.contains('pb-instant'), false, 'closing takes it away');
+  s.toggle();
+  assert.equal(s.scrim.hidden, false);
+  assert.equal(s.scrim.classList.contains('pb-instant'), false, 'opened as the drawer: the fade in');
+  // Straight below the phone line from beside (the window snapped narrow): the same.
+  const phone = header({ card: 1152, open: true });
+  phone.card(700, 760);
+  assert.equal(phone.P.beside(), false);
+  assert.equal(phone.scrim.classList.contains('pb-instant'), true, 'at any width: no pb-beside in its rule');
+  // Hidden another way (the phone's list button closes the panel without the module; signing out): the next showing fades in.
+  phone.panel.classList.remove('open');
+  phone.setHidden(true);
+  assert.equal(phone.scrim.classList.contains('pb-instant'), false);
+  phone.toggle();
+  assert.equal(phone.scrim.hidden, false);
+  assert.equal(phone.scrim.classList.contains('pb-instant'), false);
+  // Closed, the chat keeps its width and nothing is shown: nothing set; opened afterwards it fades in.
+  const closed = header({ card: 1152 });
+  closed.card(736);
+  assert.equal(closed.scrim.classList.contains('pb-instant'), false);
+  closed.toggle();
+  assert.equal(closed.scrim.hidden, false);
+  assert.equal(closed.scrim.classList.contains('pb-instant'), false, 'the drawer opened: its fade in');
+  // Without a MutationObserver, opening or closing still takes it away.
+  const old = header({ card: 1152, open: true, mo: false });
+  old.card(736);
+  assert.equal(old.scrim.classList.contains('pb-instant'), true);
+  old.toggle();
+  old.toggle();
+  assert.equal(old.scrim.classList.contains('pb-instant'), false);
+});
+
+test('item 69, chat-panel.css: the header and the panel\'s head are no window drag area only while the second click is awaited beside the chat (in the 768px query); the scrim\'s fade in is off only while pb-instant is on it, outside every query and after chat-presence.css\'s fade, with nothing later giving it back', () => {
+  const desk = /@media \(min-width: 768px\) \{([\s\S]*?)\n\}/.exec(bare)![1]!;
+  assert.match(desk, /\n\s+\.main\.pb-beside\.pb-reclick :is\(\.top, \.phdr\) \{ --app-region: no-drag; -webkit-app-region: no-drag; \}/, 'the header and the panel\'s head');
+  // What it overrides: app.css makes the desktop app's header a drag area (its buttons are not).
+  const appCss = read('client/public/app.css');
+  assert.match(appCss, /\.in-app \.top, \.in-app \.phdr \{ --app-region: drag; -webkit-app-region: drag; \}/);
+  const outside = bare.replace(/@media \(min-width: 768px\) \{[\s\S]*?\n\}/, '');
+  assert.match(outside, /\n\.panel-scrim\.pb-instant:not\(\[hidden\]\) \{ animation: none; \}/, 'outside the queries: also where the window went below 768px');
+  assert.doesNotMatch(outside, /pb-reclick/);
+  assert.match(read('client/public/chat-presence.css'), /\.panel-scrim:not\(\[hidden\]\) \{ animation: fade 180ms ease-out; \}/, 'the fade it holds back');
+  const page = read('client/index.html');
+  const styles = [...page.matchAll(/<link rel="stylesheet" href="\/([\w./-]+\.css)"/g)].map((m) => m[1]!);
+  assert.ok(styles.indexOf('chat-presence.css') < styles.indexOf('chat-panel.css'), 'after chat-presence.css');
+  for (const later of styles.slice(styles.indexOf('chat-panel.css') + 1)) {
+    assert.doesNotMatch(read('client/public/' + later).replace(/\/\*[\s\S]*?\*\//g, ''), /\.panel-scrim[^{]*\{[^}]*animation/, later + ' gives the scrim no animation');
+  }
+  assert.doesNotMatch(bare, /@keyframes|!important/);
+});
