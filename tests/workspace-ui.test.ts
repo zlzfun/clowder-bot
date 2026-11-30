@@ -2703,7 +2703,8 @@ test('the page loads the workspace scripts before app.js and their styles last; 
   assert.equal((app.match(/workspace\.filesView\(state\.sel\)/g) || []).length, 2, 'a cat\'s and a group\'s');
   // 资料 (profile.js) holds the module's 历史对话 node when it gives one (cats, never groups).
   assert.match(app, /conversations: \(sel\) => workspace\.conversationsView\(sel\),/);
-  assert.match(read('client/public/profile.js'), /const convs = H\.conversations\(P\.sel\);/);
+  // (Item 78: not while a group's chat is open, where 资料 shows a cat of it with 发消息 instead.)
+  assert.match(read('client/public/profile.js'), /const convs = group \? null : H\.conversations\(P\.sel\);/);
   // Only existing tokens: no new colour literal in the module's styles.
   assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ''), /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   assert.doesNotMatch(css, /\.ws-chip|\.ws-menu|\.ws-ctx|\.ws-project-field|\.wst-create|\.ws-add/);

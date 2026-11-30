@@ -2417,22 +2417,28 @@ test('改回默认设置 going is kept by conversation and cat, whatever the own
 });
 
 // The shell's hook as app.js hands it (cards.init): run on its own, with the shell's functions faked.
-function resetHook(opts: { sel: Any; groups?: Any[]; open?: boolean; put?: () => unknown; lists?: () => unknown; thread?: () => unknown; during?: (state: Any) => void } ) {
+function resetHook(opts: { sel: Any; groups?: Any[]; open?: boolean; panelCat?: string; put?: () => unknown; lists?: () => unknown; thread?: () => unknown; during?: (state: Any) => void } ) {
   const app = read('client/public/app.js');
   const code = /\n {4}resetAgent: async \(name\) => \{\n[\s\S]*?\n {4}\},\n/.exec(app);
   assert.ok(code, 'cards.init is handed resetAgent');
+  // What the panel is about (item 78): app.js's own inspecting and panelTarget.
+  const inspecting = /\n {2}function inspecting\(\) \{\n[\s\S]*?\n {2}\}\n/.exec(app)![0];
+  const target = /\n {2}function panelTarget\(\) \{\n[\s\S]*?\n {2}\}\n/.exec(app)![0];
   const log: Any[] = [];
-  const state: Any = { sel: opts.sel, groups: opts.groups ?? [], sig: 'x' };
+  // The cat's profile reads forgotten (item 78): one sent before the reset is not joined again.
+  const forgot: Array<[string, number]> = [];
+  const state: Any = { sel: opts.sel, groups: opts.groups ?? [], sig: 'x', panelCat: opts.panelCat ?? '' };
   const out: Any = {};
-  vm.runInNewContext(code![0].trim().replace(/^resetAgent: /, 'out.resetAgent = ').replace(/,$/, ';'), {
+  vm.runInNewContext(inspecting + target + code![0].trim().replace(/^resetAgent: /, 'out.resetAgent = ').replace(/,$/, ';'), {
     out, state, encodeURIComponent,
+    forgetBotProfile: (name: string) => { forgot.push([name, log.length]); },
     api: async (path: string, opt: Any) => { log.push(['api', path, opt.method, plain(opt.body)]); opts.during?.(state); if (opts.put) return opts.put(); return { name: '团子', agent: {} }; },
     refreshLists: async () => { log.push(['lists']); if (opts.lists) return opts.lists(); },
     panel: { classList: { contains: (c: string) => c === 'open' && !!opts.open } },
     loadPanel: async () => { log.push(['panel']); },
     loadThread: async () => { log.push(['thread', state.sig]); if (opts.thread) return opts.thread(); },
   });
-  return { run: (name: string) => out.resetAgent(name), log, state };
+  return { run: (name: string) => out.resetAgent(name), log, state, forgot };
 }
 
 test('the shell\'s 改回默认设置: one PUT …/agent {resetDefaults: true}; then the lists, the cat\'s open panel and the conversation that shows it are read again; only the PUT can fail it', async () => {
@@ -2441,6 +2447,7 @@ test('the shell\'s 改回默认设置: one PUT …/agent {resetDefaults: true}; 
   const a = resetHook({ sel: own, open: true });
   assert.equal(await a.run('团子'), undefined);
   assert.deepEqual(a.log, [PUT, ['lists'], ['panel'], ['thread', '']], 'the conversation read afresh (its signature cleared)');
+  assert.deepEqual(a.forgot, [['团子', 1]], 'its profile reads sent before are forgotten once the PUT is done, before anything is read again (item 78)');
   const closed = resetHook({ sel: own, open: false });
   await closed.run('团子');
   assert.deepEqual(closed.log, [PUT, ['lists'], ['thread', '']], 'no panel to read when it is closed');
@@ -2449,6 +2456,13 @@ test('the shell\'s 改回默认设置: one PUT …/agent {resetDefaults: true}; 
   const g = resetHook({ sel: group, open: true, groups: [{ id: 'g1', members: ['团子', '砚砚'] }] });
   await g.run('团子');
   assert.deepEqual(g.log, [PUT, ['lists'], ['thread', '']]);
+  // Item 78: the cat's own 资料 open inside that group — its panel is read again too; another cat's is not.
+  const shown = resetHook({ sel: group, open: true, panelCat: '团子', groups: [{ id: 'g1', members: ['团子', '砚砚'] }] });
+  await shown.run('团子');
+  assert.deepEqual(shown.log, [PUT, ['lists'], ['panel'], ['thread', '']]);
+  const another = resetHook({ sel: group, open: true, panelCat: '砚砚', groups: [{ id: 'g1', members: ['团子', '砚砚'] }] });
+  await another.run('团子');
+  assert.deepEqual(another.log, [PUT, ['lists'], ['thread', '']]);
   // The owner moved on while it went: another cat's chat, or a group without it, is not read.
   const other = { type: 'bot', id: '砚砚' }, without = { type: 'group', id: 'g2' };
   for (const next of [other, without]) {
@@ -2465,6 +2479,7 @@ test('the shell\'s 改回默认设置: one PUT …/agent {resetDefaults: true}; 
   const no = resetHook({ sel: own, open: true, put: () => { throw busy; } });
   await assert.rejects(no.run('团子'), (e: Any) => e === busy);
   assert.deepEqual(no.log, [PUT]);
+  assert.deepEqual(no.forgot, [], 'refused: nothing changed, nothing forgotten');
   // A read after it that fails does not make it a failure: it was done.
   const flaky = resetHook({ sel: own, open: true, lists: () => { throw new Error('连不上 clowder-bot'); }, thread: () => { throw new Error('连不上 clowder-bot'); } });
   await flaky.run('团子');

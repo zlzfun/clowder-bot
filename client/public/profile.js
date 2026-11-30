@@ -5,13 +5,17 @@
 //   catHead() / groupHead()  the drawer's identity: the portrait (a cat's own
 //                            colour as a quiet wash behind it; a cat's is
 //                            the button to 编辑资料), the name; a group's
-//                            name is edited in place, with 「N 只猫猫」.
+//                            name is edited in place, with 「N 只猫猫」. A cat
+//                            shown from inside a group (item 78) has the way
+//                            back above: 「‹ 群名」.
 //   catPage()                资料: 职责, 置顶, 可以用这台电脑 (item 52), 新对话
-//                            and 历史对话, then one folded 高级 (它用什么思考,
-//                            模型与画像, 任务与执行, 导出对话 / 复制名字 /
-//                            运行面板), 删除猫猫 last.
-//   groupPage()              成员: faces and names, 添加猫猫, 移出, how to talk
-//                            in a group, a folded 高级 with 任务, 删除群聊.
+//                            and 历史对话 (inside a group: 发消息, item 78),
+//                            then one folded 高级 (它用什么思考, 模型与画像,
+//                            任务与执行, 导出对话 / 复制名字 / 运行面板),
+//                            删除猫猫 last.
+//   groupPage()              成员: faces and names (a cat's row opens its own
+//                            资料, item 78), 添加猫猫, 移出, how to talk in a
+//                            group, a folded 高级 with 任务, 删除群聊.
 //   groupMenu()              a sidebar group row's menu: 改名, 删除群聊.
 //
 // Each page is the same element for the same chat across the drawer's
@@ -165,11 +169,22 @@
   // a pencil that comes up at its corner under the pointer or keyboard focus
   // and stands there quietly where there is no hover (profile.css). It opens
   // the chat's loaded 资料, as the corner's pencil did (editProfile(null, …)).
-  function catHead(sel, data) {
+  // group: the cat is shown from inside that group (item 78). Its first line
+  // is then the way back to the group's details, a quiet 「‹ 群名」 (the
+  // group's name as its head says it, else the name it would take), first in
+  // the panel's Tab order; elsewhere it is not there. The same head for the
+  // cat in both, so its own chat opened from here keeps it.
+  function catHead(sel, data, group) {
     const key = R.key(sel), name = (data && data.name) || sel.id;
     let P = S.head;
     if (!P || P.key !== key) {
       const root = node("div", "pf-head");
+      const backRow = node("div", "pf-back-row"), back = button("pf-back", null, () => { if (H.backToGroup) H.backToGroup(); });
+      const backIcon = H.icon("chevronLeft"), backLabel = node("span", "pf-back-label");
+      backIcon.setAttribute("aria-hidden", "true");
+      back.append(backIcon, backLabel);
+      backRow.append(back);
+      backRow.hidden = true;
       const edit = button("pf-edit", null, (ev) => H.editProfile(null, ev.currentTarget));
       edit.setAttribute("aria-label", "编辑资料");
       const portrait = node("span", "pf-portrait"), mark = node("span", "pf-edit-mark"), tx = node("div", "tx"), title = node("b");
@@ -177,8 +192,15 @@
       mark.append(H.icon("pencil"));
       edit.append(portrait, mark);
       tx.append(title);
-      root.append(edit, tx);
-      P = S.head = { key, root, edit, portrait, title, faceSig: null };
+      root.append(backRow, edit, tx);
+      P = S.head = { key, root, edit, portrait, title, faceSig: null, backRow, back, backLabel };
+    }
+    P.root.classList.toggle("in-group", !!group);
+    P.backRow.hidden = !group;
+    if (group) {
+      const label = R.trim(group.name) || R.defaultName(group, H.cats()) || "群聊";
+      setText(P.backLabel, label);
+      P.back.setAttribute("aria-label", "返回「" + label + "」");
     }
     const sig = H.catFaceSig(name);
     if (P.faceSig !== sig) { P.faceSig = sig; P.portrait.replaceChildren(H.catFace(name, "lg")); }
@@ -307,6 +329,11 @@
     const now = H.selected ? H.selected() : null;
     return now && R.key(now) === P.key ? now : P.sel;
   }
+  // A cat's 资料 shown while a group's chat is open (item 78).
+  function inGroup() {
+    const now = H.selected ? H.selected() : null;
+    return !!now && now.type === "group";
+  }
   // A group's freshest record: the shell's list (replaced by every poll) or
   // what this page last drew.
   function latest(P) {
@@ -406,8 +433,12 @@
     // conversation is said in its dialog, where the owner decides (item 46).
     const fresh = labelled("secondary pf-new", "plus", "新对话", (ev) => H.newConversation(current(P), ev.currentTarget));
     fresh.setAttribute("aria-haspopup", "dialog");
+    // Shown from inside a group (item 78): the cat's own chat, one click away.
+    // 新对话 and 历史对话 are that chat's, so they wait there (paintCat).
+    const openChat = labelled("secondary pf-new pf-open-chat", "bubble", "发消息", () => { if (H.openChat) H.openChat(P.data.name || P.sel.id); });
+    openChat.hidden = true;
     const slot = node("div", "pf-convs-slot");
-    convs.append(node("h4", "visually-hidden", "对话"), fresh, slot);
+    convs.append(node("h4", "visually-hidden", "对话"), fresh, openChat, slot);
 
     // 高级: what is technical, as it was in 详情 and 任务.
     const fold = advanced(key, (body) => buildCatAdvanced(P, body));
@@ -416,7 +447,7 @@
     foot.append(remove);
 
     root.append(duty, pin, pinLine, comp, compNote, compError, convs, node("div", "pf-rule"), fold.box, foot);
-    Object.assign(P, { root, duty, dutyText, dutyNone, pinSwitch, pinHint, pinLine, fresh, slot, fold, remove,
+    Object.assign(P, { root, duty, dutyText, dutyNone, pinSwitch, pinHint, pinLine, fresh, openChat, slot, fold, remove,
       comp, compHint, compSpin, compHintText, compSwitch, compNote, compWords, compStop, compCmd, compError, profileSeen: null });
     return P;
   }
@@ -456,8 +487,14 @@
     // routine repaints; until it answers the row is not there.
     if (read && data !== P.profileSeen) { P.profileSeen = data; readComputer(P.key, name); }
     paintComputer(P);
+    // Inside a group (item 78) 发消息 stands for its own chat; the same page,
+    // opened in that chat, has 新对话 and 历史对话 again.
+    const group = inGroup();
+    P.openChat.hidden = !group;
+    P.fresh.hidden = group;
+    P.slot.hidden = group;
     // 历史对话 is workspace.js's node (the same one while the conversation is the same).
-    const convs = H.conversations(P.sel);
+    const convs = group ? null : H.conversations(P.sel);
     if (convs ? P.slot.firstChild !== convs || P.slot.childNodes.length !== 1 : P.slot.firstChild) P.slot.replaceChildren(...(convs ? [convs] : []));
     if (P.fold.built) paintCatAdvanced(P);
     P.remove.setAttribute("aria-label", "删除猫猫「" + name + "」");
@@ -475,8 +512,14 @@
       P.config.replaceChildren(...(made ? [made] : []));
       P.config.hidden = !made;
     }
-    const tasks = H.tasks(P.sel);
-    if (P.tasksSlot.firstChild !== tasks) P.tasksSlot.replaceChildren(tasks);
+    // The task cards are the conversation on screen's (workspace.js): inside a
+    // group (item 78) they are the group's, in its own 成员 › 高级; the cat's
+    // own runs (执行) are its own wherever it is shown.
+    const group = inGroup();
+    P.tasksSlot.hidden = group;
+    const tasks = group ? null : H.tasks(P.sel);
+    if (!tasks) { if (P.tasksSlot.firstChild) P.tasksSlot.replaceChildren(); }
+    else if (P.tasksSlot.firstChild !== tasks) P.tasksSlot.replaceChildren(tasks);
     const name = data.name || P.sel.id;
     if (!P.exec || P.exec.dataset.bot !== name) { P.exec = H.exec(data); P.execSlot.replaceChildren(P.exec); }
     else H.syncExec(P.exec, data);
@@ -938,17 +981,27 @@
     P.add.dataset.tip = !choices.length ? "所有猫猫都已经在群里了" : !room ? "一个群最多 " + R.MAX + " 只猫猫" : "";
     if (!P.add.dataset.tip) delete P.add.dataset.tip;
     // Rows are kept by name, so a repaint never drops focus or a pending 移出.
+    // A cat the list has is a button (its own 资料, item 78) and one it cannot
+    // find is not: a row whose cat went or came back is drawn anew, focus
+    // held on the page rather than lost with it.
     const keep = new Set();
-    let at = P.list.firstChild;
+    let at = P.list.firstChild, held = false;
     for (const m of members) {
       keep.add(m.name);
       let row = P.rows.get(m.name);
+      if (row && row.known !== m.known) {
+        held = held || row.li.contains(document.activeElement);
+        if (at === row.li) at = row.li.nextSibling;
+        row.li.remove();
+        row = null;
+      }
       if (!row) { row = memberRow(P, m); P.rows.set(m.name, row); }
       paintMember(P, row, m);
       if (row.li !== at) P.list.insertBefore(row.li, at);
       at = row.li.nextSibling;
     }
     for (const [name, row] of P.rows) if (!keep.has(name)) { row.li.remove(); P.rows.delete(name); }
+    if (held && P.root.isConnected) P.root.focus({ preventScroll: true });
     if (P.fold.built) paintGroupAdvanced(P);
     P.remove.setAttribute("aria-label", "删除群聊「" + (R.trim(group.name) || group.id) + "」");
   }
@@ -958,15 +1011,30 @@
     if (P.tasksSlot.firstChild !== tasks) P.tasksSlot.replaceChildren(tasks);
   }
 
+  // A member's row: who (face and name), then 移出 beside it, never inside.
+  // A cat the list has is a button that opens its own 资料 while the group's
+  // chat stays open (item 78), named by the name it shows; a cat it cannot
+  // find (已不在的猫猫) is only shown.
   function memberRow(P, m) {
     const li = node("li", "pf-member"), face = node("span", "pf-member-face"), name = node("span", "pf-member-name");
-    const out = button("ghost pf-out", null, () => removeMember(P, m.name, out));
-    const word = node("span", "pf-out-text", "移出");
+    const row = { li, face, name, known: !!m.known, memberName: m.name, faceSig: null };
+    row.who = m.known ? button("pf-member-who", null, () => inspectMember(P, row)) : node("span", "pf-member-who");
+    row.who.append(face, name);
+    const out = row.out = button("ghost pf-out", null, () => removeMember(P, m.name, out));
+    const word = row.word = node("span", "pf-out-text", "移出");
     out.append(H.icon("x"), word);
-    li.append(face, name, out);
-    return { li, face, name, out, word, faceSig: null };
+    li.append(row.who, out);
+    return row;
+  }
+  // The cat's own 资料 (the shell switches the panel to it). A 移出 waiting
+  // for its second click is let go: its row leaves the screen.
+  function inspectMember(P, row) {
+    if (P.arm) { clearTimeout(P.arm.timer); P.arm = null; }
+    if (H.inspectCat) H.inspectCat(row.memberName);
   }
   function paintMember(P, row, m) {
+    row.memberName = m.name;
+    if (row.known) row.who.dataset.member = m.name;
     const sig = m.known ? H.catFaceSig(m.name) : "unknown";
     if (row.faceSig !== sig) { row.faceSig = sig; row.face.replaceChildren(m.known ? H.catFace(m.name, "") : H.unknownFace()); }
     setText(row.name, m.known ? m.name : "已不在的猫猫");

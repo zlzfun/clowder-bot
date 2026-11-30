@@ -57,6 +57,13 @@
     chatRead: null,
     threadLoad: 0,
     panelLoad: 0,
+    // Each list read (refreshLists, refreshRestored) takes the next number;
+    // one numbered below listFloor never draws (item 78). A read drawn moves
+    // the floor past itself, so an older one never draws over it; a read for
+    // a change made here (any but the poll's) and signing out move it past
+    // every read sent before them.
+    listLoad: 0,
+    listFloor: 0,
     knownNotes: null,
     owner: "",
     ownerName: "",
@@ -71,6 +78,15 @@
     // The drawer tab last chosen; each kind of chat shows its own tabs
     // (profile-rules.js tabFor maps it, and the retired names, to one of them).
     tab: "profile",
+    // A cat of the open group whose own 资料 the panel shows (item 78; "" for
+    // the group's details): its face beside a reply or its row in 成员 opens
+    // it, the group's chat staying on the left. Only while the panel is open:
+    // closing it, or another chat, puts it away (clearPanelCat).
+    panelCat: "",
+    // That cat's native ID ("" when the list and its profile give none): a
+    // list read finds it by this after a rename, made here or in another tab,
+    // and never takes a new cat given the name of a deleted one for it.
+    panelCatId: "",
     panelData: null,
     panelTouched: false,
     editOpen: false,
@@ -529,8 +545,12 @@
     $("head-chip").classList.remove("on");
     $("head-chip").setAttribute("aria-expanded", "false");
     state.sel = null;
+    // The closed panel holds no cat of a group (item 78).
+    state.panelCat = "";
+    state.panelCatId = "";
     ++state.threadLoad;
     ++state.panelLoad;
+    state.listFloor = state.listLoad + 1;
     setStatus("");
     if (!legacyLogin) {
       shell.hidden = true;
@@ -1174,6 +1194,8 @@
       paintGroup(old, face);
       if (unread) old.append(unread);
     }
+    // In a group, a face beside a reply is a target only while the list has its cat (item 78).
+    syncFaces();
   }
 
   // Remote bots use their explicit cat seed when available; older peers receive
@@ -2373,6 +2395,18 @@
     profileRequests.set(name, entry);
     return entry.request;
   }
+  // A change made here to a cat (编辑资料, its face, its Agent, 置顶, a run
+  // stopped, 改回默认设置; item 78): a read of its profile sent before it is
+  // never joined again, so the next read is sent after the change.
+  function forgetBotProfile(name) {
+    profileRequests.delete(name);
+  }
+  // Whether a read fetchBotProfile handed out is still the cat's own: not once
+  // a change made here since (forgetBotProfile) makes its answer one from before it.
+  function profileCurrent(name, request) {
+    const live = profileRequests.get(name);
+    return !!live && live.request === request;
+  }
 
   function doodle(name) {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -3301,12 +3335,35 @@
   // The face beside a message's name line: the name is printed there, so it
   // is not a tooltip as well (item 46). A cat's face opens the details as the
   // header's chip does (pb-face, chat-panel.js); the neutral tile of a speaker
-  // nobody knows does not.
+  // nobody knows does not. In a group it opens that cat's own 资料 (item 78),
+  // so only a cat the list still has is a target; the face carries its native
+  // ID, which finds the cat after a rename and never a new cat given the name
+  // of a deleted one (faceBot).
   function headFace(who) {
     const av = speakerFace(who);
     setTip(av, "");
-    if (who.paint) av.classList.add("pb-face");
+    if (who.id) av.dataset.catId = String(who.id);
+    const group = typeof state !== "undefined" && !!state.sel && state.sel.type === "group";
+    if (who.paint && (!group || !!faceBot(av))) av.classList.add("pb-face");
     return av;
+  }
+
+  // The cat a face beside a reply is (item 78): by its native ID when it has
+  // one (one the list no longer has is no cat, whatever its name), else by name.
+  function faceBot(av) {
+    const bots = state.bots || [], catId = av.dataset.catId || "";
+    if (catId) return bots.find((b) => b.native_id === catId || b.id === catId) || null;
+    const name = av.dataset.avatarBot || "";
+    return name ? bots.find((b) => b.name === name) || null : null;
+  }
+
+  // The list changed while a group is open (refreshBotFaces: a poll, a
+  // deletion here or in another tab): a face whose cat is gone stops being a
+  // target before the history is drawn again, one whose cat is back is again.
+  // The read-only exchange between two cats has no targets (item 50).
+  function syncFaces() {
+    if (!state.sel || state.sel.type !== "group" || state.peer) return;
+    for (const av of thread.querySelectorAll(".msg > .avatar[data-avatar-bot]")) av.classList.toggle("pb-face", !!faceBot(av));
   }
 
   // An execution record (presentation_kind "activity") in its writer's name.
@@ -4681,6 +4738,9 @@
     state.messages = [];
     state.chatRead = null;
     state.panelData = null;
+    // A cat shown from inside the group left behind (item 78) goes with it.
+    state.panelCat = "";
+    state.panelCatId = "";
     // The scheduled-task section, its dialog and its pending answers belong to the cat left behind.
     window.ClowderSchedules?.teardown();
     // A group's @ list belongs to the composer of the chat left behind.
@@ -5065,7 +5125,8 @@
   // still closes an open sidebar menu acting for the old one; a repaint for
   // the same chat (polling, status) does not.
   function syncPanelChrome() {
-    const key = profileRules.key(state.sel);
+    // A cat shown inside a group is a chat of its own here (item 78): to it and back, a menu goes.
+    const key = inspecting() ? "group-bot:" + state.sel.id + ":" + state.panelCat : profileRules.key(state.sel);
     if (chromeBot === key) return;
     closePanelMenu();
     chromeBot = key;
@@ -5392,8 +5453,26 @@
         if (/last bot/i.test(msg)) throw new Error("最后一只猫猫不能删。");
         throw new Error(msg || "删除失败");
       }
+      // Its own 资料 shown inside the open group (item 78): the panel goes back to the group's 成员.
+      const wasInspecting = !!state.sel && state.sel.type === "group" && state.panelCat === name;
+      if (wasInspecting) { clearPanelCat(); state.tab = "members"; }
       if (state.sel && state.sel.type === "bot" && state.sel.id === name) state.sel = null;
+      const sel = state.sel;
       await refreshLists();
+      // A group open (it may have lost a member): its chat stays, with its header, members and faces as the list now says.
+      const g = sel && sel.type === "group" && state.sel === sel ? state.groups.find((x) => x.id === sel.id) : null;
+      if (g) {
+        setHeader(sel.id, niceName(g.name || sel.id));
+        if (panel.classList.contains("open")) paintPanel();
+        state.sig = "";
+        loadThread().catch(() => {});
+        // The page it was deleted from is gone: focus to the group's 成员, never to the page.
+        if (wasInspecting && panel.classList.contains("open")) {
+          const add = panelBody.querySelector(".pf-add");
+          (add && !add.disabled ? add : $("panel-ident").querySelector(".pf-name") || $("head-chip")).focus({ preventScroll: true });
+        }
+        return;
+      }
       const home = state.bots.find((b) => b.primary) || state.bots[0];
       if (home) await selectBot(home.name);
       else { paintPanel(); showNoChat(); }
@@ -5407,12 +5486,87 @@
     return state.groups.find((x) => x.id === state.sel.id) || { id: state.sel.id, name: state.sel.id, members: [] };
   }
 
+  // A cat of the open group shown in the panel (item 78): its own 资料, while
+  // the chat on the left stays the group's (state.sel). What the panel is
+  // about: that cat, else the open chat.
+  function inspecting() {
+    return !!state.panelCat && !!state.sel && state.sel.type === "group";
+  }
+  function panelTarget() {
+    return inspecting() ? { type: "bot", id: state.panelCat } : state.sel;
+  }
+  // Back to the group's own details: the cat's profile, its context note and
+  // any read of them still on its way are dropped.
+  function clearPanelCat() {
+    if (!state.panelCat) return false;
+    state.panelCat = "";
+    state.panelCatId = "";
+    state.panelData = null;
+    state.ctxSnap = null;
+    ++state.panelLoad;
+    return true;
+  }
+
+  // A cat of the open group, from its face beside a reply (toggle: the same
+  // face again closes the panel, as a face does in a single chat) or its row
+  // in 成员 (focusBack: focus to the head's way back, inside the panel, as
+  // the row it was on leaves). Another cat's page is never painted under this
+  // one's name: what was read for it goes first. The panel opens if closed.
+  async function inspectGroupCat(name, opts = {}) {
+    if (!state.sel || state.sel.type !== "group" || state.peer) return;
+    if (!(state.bots || []).some((b) => b.name === name)) return;
+    const open = panel.classList.contains("open");
+    if (open && state.panelCat === name) {
+      if (opts.toggle) closePanel();
+      return;
+    }
+    state.panelCat = name;
+    state.panelCatId = botCatId(name);
+    state.panelData = null;
+    state.ctxSnap = null;
+    ++state.panelLoad;
+    if (!open) {
+      rememberPanel(true);
+      panelOpen(true);
+    }
+    if (window.innerWidth < 768) { sidebar.classList.remove("open"); syncBackdrop(); }
+    // Its head, the way back and the page at once; what it is for, its pin and the rest once read.
+    paintPanel();
+    if (opts.focusBack) $("panel-ident").querySelector(".pf-back")?.focus({ preventScroll: true });
+    try { await loadPanel(); } catch (e) { setStatus(visibleError(e), true); }
+  }
+
+  // From a cat back to its group's details, on 成员 (item 78): the head's
+  // 「‹ 群名」 (memberFocus: focus to that cat's row in 成员, else the page's
+  // 添加猫猫 or the head's name, else the chip; never the page itself) and the
+  // header's chip (focus stays on the chip).
+  function backToGroupPanel(opts = {}) {
+    if (!inspecting()) return;
+    const cat = state.panelCat;
+    clearPanelCat();
+    state.tab = "members";
+    paintPanel();
+    if (!opts.memberFocus) return;
+    const row = [...panelBody.querySelectorAll(".pf-member-who")].find((n) => n.tagName === "BUTTON" && n.dataset.member === cat);
+    const add = panelBody.querySelector(".pf-add");
+    const to = (row && row.isConnected ? row : null) || (add && !add.disabled ? add : null) || $("panel-ident").querySelector(".pf-name") || $("head-chip");
+    to.focus({ preventScroll: true });
+  }
+
   function panelHead() {
-    const head = state.sel.type === "group"
+    const target = panelTarget();
+    const head = target.type === "group"
       ? profile.groupHead(state.sel, panelGroup())
-      : profile.catHead(state.sel, state.panelData || { name: state.sel.id });
+      : profile.catHead(target, state.panelData || { name: target.id }, inspecting() ? panelGroup() : null);
     const ident = $("panel-ident");
-    if (ident.firstChild !== head || ident.childNodes.length !== 1) ident.replaceChildren(head);
+    if (ident.firstChild !== head || ident.childNodes.length !== 1) {
+      // A new head under the keyboard (a cat shown in a group renamed, item 78):
+      // focus to the same control in it, not to the page.
+      const was = ident.contains(document.activeElement) ? document.activeElement : null;
+      const same = was && typeof was.closest === "function" ? [".pf-back", ".pf-edit"].find((c) => was.closest(c)) : "";
+      ident.replaceChildren(head);
+      if (same) head.querySelector(same)?.focus({ preventScroll: true });
+    }
     ident.hidden = false;
   }
 
@@ -5424,8 +5578,10 @@
   }
 
   // A cat: 资料 (profile.js: 职责, 置顶, 新对话 and 历史对话, a folded 高级 with
-  // what is technical), 文件, 记忆, 定时. A group: 成员 and 文件.
+  // what is technical), 文件, 记忆, 定时. A group: 成员 and 文件; one of its
+  // cats shown from inside it: that cat's 资料 alone (item 78).
   function paintPanel() {
+    if (inspecting()) { paintInspected(); return; }
     const tab = state.sel ? panelTab() : "";
     // 资料 / 成员 (profile.js), 定时 (schedules.js) and workspace.js's pages
     // keep their own live state (an open fold, a confirm in progress, a form,
@@ -5472,10 +5628,36 @@
     panelBody.append(body);
   }
 
+  // A cat of the open group (item 78): its head with the way back to the
+  // group, and its 资料 with no tabs. 文件, 记忆 and 定时 belong to the
+  // conversation on screen — workspace.js, chat-experience.js and
+  // schedules.js follow the open chat, the group's — so they are not shown
+  // as the cat's here; its own are one 发消息 away, in its chat. The group's
+  // tab is left as it was. The page is brought up to date in place (an open
+  // 高级, focus and a change on its way survive a poll's repaint); the
+  // failure of the last read for this cat stays until one answers.
+  function paintInspected() {
+    const target = panelTarget(), data = state.panelData || { name: target.id };
+    panelHead();
+    const tabs = $("panel-tabs");
+    tabs.replaceChildren();
+    tabs.hidden = true;
+    const page = panelBody.querySelector(".pf-page");
+    if (page && profile.current(page, target)) profile.catPage(target, data);
+    else if (state.panelData || panelBody.firstChild?.dataset?.unread !== target.id) {
+      const body = el("div", "tab-body");
+      body.append(profile.catPage(target, data));
+      panelBody.replaceChildren(body);
+    }
+    syncPanelChrome();
+  }
+
   // Opens 资料 (a group: 成员) at its folded 高级, where 任务与执行 now is:
   // the work row above the composer and the old 任务 entry land here.
   function openAdvanced() {
     if (!state.sel) return;
+    // In a group: the group's own 成员 › 高级, not a cat shown there (item 78).
+    clearPanelCat();
     state.tab = profileRules.home(panelKind());
     profile.reveal(state.sel);
     rememberPanel(true);
@@ -5499,6 +5681,7 @@
       busy: () => ["running", "queued"].includes(stStatus.map[data.name]?.state),
       manage: () => { if (!modal.hidden) closeModal(); openSettings("agents"); },
       onBound: async (agent, picked) => {
+        forgetBotProfile(data.name);
         showToast("已改用 " + ((agent && agent.label) || picked.label));
         await refreshLists();
         await loadPanel();
@@ -5729,9 +5912,36 @@
   async function refreshWork() {
     paintGreeting();
     const selection = state.sel;
+    // A cat shown from inside the open group (item 78): its own runs, read as
+    // for its single chat, go to its 资料 › 高级 only (the dock is the group's).
+    // The page keeps the profile its panel read, with the runs this read
+    // says: the group's panel is drawn again on every poll, and a profile new
+    // each time would ask 这台电脑 again each time (item 52: only when the
+    // profile is read). Where that read failed, this answer takes its place;
+    // while it is still on its way, it paints. An answer sent before a change
+    // made here to the cat (profileCurrent) is dropped, here as below: it
+    // would put back what that change replaced.
+    if (selection && selection.type === "group" && !state.peer && panel.classList.contains("open") && state.panelCat) {
+      paintWorkStatus();
+      const name = state.panelCat, request = state.panelLoad;
+      const asked = fetchBotProfile(name);
+      const data = await asked;
+      if (!profileCurrent(name, asked)) return;
+      if (state.sel !== selection || state.panelCat !== name || request !== state.panelLoad || !panel.classList.contains("open")) return;
+      if (!state.panelData) {
+        if (panelBody.firstChild?.dataset?.unread === name) { state.panelData = data; paintPanel(); }
+        return;
+      }
+      state.panelData.agents = data.agents || [];
+      const root = panelBody.querySelector(".task-view");
+      if (root && root.dataset.bot === state.panelData.name) syncTaskView(root, state.panelData);
+      updateWorkTimes();
+      return;
+    }
     if (!selection || selection.type !== "bot" || state.peer) { paintWorkStatus(); return; }
-    const data = await fetchBotProfile(selection.id);
-    if (state.sel !== selection) return;
+    const asked = fetchBotProfile(selection.id);
+    const data = await asked;
+    if (state.sel !== selection || !profileCurrent(selection.id, asked)) return;
     state.panelData = data;
     paintWorkStatus();
     // Only the task view drawn for this cat (in 资料 › 高级): a view still
@@ -5769,7 +5979,9 @@
     }
   }
 
-  function taskCard(ag) {
+  // bot: the cat whose runs these are (the task view's own, item 78: a cat
+  // shown inside a group is not the open chat).
+  function taskCard(ag, bot) {
     const card = el("div", "task-record"); card.dataset.agent = ag.id;
     const compact = el("button", "recent-task"); compact.type = "button";
     compact.append(icon("circle-check"), el("b", "recent-name"), el("span", "recent-status"), icon("chevron"));
@@ -5792,8 +6004,8 @@
     const stop = el("button", "secondary task-stop"); stop.type = "button";
     const cancel = el("button", "secondary task-cancel"); cancel.type = "button"; cancel.append(icon("x"), document.createTextNode("取消"));
     stop.append(icon("square"), document.createTextNode("停止"));
-    confirmTaskStop(stop, () => controlAgent(ag.id));
-    cancel.addEventListener("click", () => controlAgent(ag.id));
+    confirmTaskStop(stop, () => controlAgent(ag.id, bot));
+    cancel.addEventListener("click", () => controlAgent(ag.id, bot));
     controls.append(stop, cancel);
     detail.append(controls);
     updateTaskCard(card, ag); return card;
@@ -5876,7 +6088,9 @@
   }
 
   function syncTaskView(root, data) {
-    const agents = [...(data.agents || []), ...routineRuns(state.messages || []).recent];
+    // The scheduled runs drawn in the history are the open chat's: only its own cat's (never a group's for a cat shown there, item 78).
+    const own = !!state.sel && state.sel.type === "bot" && state.sel.id === data.name;
+    const agents = [...(data.agents || []), ...(own ? routineRuns(state.messages || []).recent : [])];
     const sections = [
       ["进行中", agents.filter(a => ["running", "awaiting"].includes(a.status))],
       ["排队中", agents.filter(a => a.status === "queued")],
@@ -5898,7 +6112,7 @@
       let next = list.firstElementChild;
       for (const item of items) {
         keep.add(item.id);
-        const card = cards.get(item.id) || taskCard(item);
+        const card = cards.get(item.id) || taskCard(item, root.dataset.bot);
         updateTaskCard(card, item);
         if (card !== next) list.insertBefore(card, next);
         next = card.nextElementSibling;
@@ -5911,24 +6125,33 @@
     const root = el("div", "task-view"); root.dataset.bot = data.name; syncTaskView(root, data); return root;
   }
 
+  // The panel's cat: the open single chat's, or one shown inside the open
+  // group (item 78); a group's own details read nothing here. An answer for
+  // a cat no longer shown, or overtaken by a later read, is dropped.
   async function loadPanel() {
     if (!state.sel) { paintPanel(); return; }
-    if (state.sel.type === "group") { state.panelData = null; paintPanel(); return; }
-    const selection = state.sel;
+    if (state.sel.type === "group" && !state.panelCat) { state.panelData = null; state.ctxSnap = null; paintPanel(); return; }
+    const selection = state.sel, name = panelTarget().id;
     const request = ++state.panelLoad;
+    const still = () => state.sel === selection && panelTarget()?.type === "bot" && panelTarget().id === name && request === state.panelLoad;
     try {
       const [data, snap] = await Promise.all([
-        fetchBotProfile(selection.id),
-        api("/xbot-api/bots/" + encodeURIComponent(selection.id) + "/context").catch(() => ({ requests: [] })),
+        fetchBotProfile(name),
+        api("/xbot-api/bots/" + encodeURIComponent(name) + "/context").catch(() => ({ requests: [] })),
       ]);
-      if (state.sel !== selection || request !== state.panelLoad) return;
+      if (!still()) return;
+      // A cat shown inside the group whose native ID the list did not give: its profile's.
+      if (state.panelCat && !state.panelCatId && data && (data.native_id || data.id)) state.panelCatId = String(data.native_id || data.id);
       state.panelData = data;
       state.ctxSnap = snap;
       paintPanel();
       paintWorkStatus();
     } catch (e) {
-      if (state.sel === selection && request === state.panelLoad) {
-        panelBody.replaceChildren(el("div", "muted", "连不上 clowder-bot"));
+      // The head stays (inside a group, its way back and the × with it).
+      if (still()) {
+        const failed = el("div", "muted", "连不上 clowder-bot");
+        failed.dataset.unread = name;
+        panelBody.replaceChildren(failed);
       }
     }
   }
@@ -6050,8 +6273,10 @@
       grid.append(up);
     }
 
-    // After the server took it, every list and the panel show the new face.
+    // After the server took it, every list and the panel show the new face
+    // (a read of its profile sent before is not joined, item 78).
     async function settled(fallback) {
+      forgetBotProfile(name);
       await refreshLists();
       await loadPanel();
       picked = pickOf(state.panelData || (state.bots || []).find((b) => b.name === name) || fallback);
@@ -6177,10 +6402,28 @@
       if (nextDuty !== (data.persona || "").trim()) body.persona = nextDuty;
       try {
         const res = await api("/xbot-api/bots/" + encodeURIComponent(data.name), { method: "PATCH", body: body });
+        const next = (res && res.name) || body.name || data.name, renamed = next !== data.name;
+        // A read of it sent before the save, under either name, is not joined again (item 78).
+        forgetBotProfile(data.name);
+        forgetBotProfile(next);
         closeModal();
+        // Saved from a cat shown inside a group (item 78): the group's chat
+        // stays, and the panel follows the cat to its new name (before the list
+        // is read, which no longer has the old one); the header and the history
+        // (their speakers' names and faces) follow the list. A list read that
+        // drew while the save was on its way may have followed the cat by its
+        // native ID already (followPanelCat), to this name or to one given in
+        // another tab since: the panel is left where that read put it.
+        const group = state.sel && state.sel.type === "group" ? state.sel : null;
+        if (group && renamed && state.panelCat === data.name) { state.panelCat = next; state.panelData = null; state.ctxSnap = null; ++state.panelLoad; }
         await refreshLists();
-        const next = (res && res.name) || body.name || data.name;
-        if (state.sel && next !== state.sel.id) await selectBot(next);
+        if (group) {
+          if (state.sel !== group) return;
+          const g = state.groups.find((x) => x.id === group.id);
+          if (g) setHeader(group.id, niceName(g.name || group.id));
+          if (renamed) { state.sig = ""; loadThread().catch(() => {}); }
+          if (panel.classList.contains("open")) await loadPanel();
+        } else if (state.sel && next !== state.sel.id) await selectBot(next);
         else await loadPanel();
       } catch (e) { showErr(e, "保存失败"); }
     };
@@ -6286,19 +6529,24 @@
   async function togglePin(name, pinned) {
     try {
       await api("/xbot-api/bots/" + encodeURIComponent(name) + "/pin", { method: "POST", body: { pinned: pinned } });
+      forgetBotProfile(name);
       await refreshLists();
-      if (state.sel && state.sel.type === "bot" && state.sel.id === name && panel.classList.contains("open")) await loadPanel();
+      if (panelTarget()?.type === "bot" && panelTarget().id === name && panel.classList.contains("open")) await loadPanel();
     } catch (e) {
       setStatus(visibleError(e), true);
     }
   }
 
-  // Stops or unqueues one run (POST …/agents/:run/cancel).
-  async function controlAgent(id) {
-    if (!state.sel || state.sel.type !== "bot") return;
-    const path = "/xbot-api/bots/" + encodeURIComponent(state.sel.id) + "/agents/" + encodeURIComponent(id) + "/cancel";
+  // Stops or unqueues one run (POST …/agents/:run/cancel) of the cat whose
+  // runs the card shows (botName), else of the cat the panel is about.
+  async function controlAgent(id, botName) {
+    const target = panelTarget();
+    const name = botName || (target && target.type === "bot" ? target.id : "");
+    if (!name) return;
+    const path = "/xbot-api/bots/" + encodeURIComponent(name) + "/agents/" + encodeURIComponent(id) + "/cancel";
     try {
       await api(path, { method: "POST" });
+      forgetBotProfile(name);
       setStatus("已取消");
       await loadPanel(); return true;
     } catch (e) {
@@ -6320,17 +6568,66 @@
     $("panel-scrim").hidden = !(panel.classList.contains("open") && !drawer && !panelPlace.beside());
   }
 
-  async function refreshLists() {
+  // After a list read has drawn (refreshLists, refreshRestored): the cat
+  // shown inside the open group (item 78), found by its native ID. Renamed,
+  // by a save here whose answer is still on its way or in another tab: the
+  // panel follows it to its new name, what was read under the old one
+  // dropped ("renamed"). Not in the list, even if a new cat now has its name:
+  // "gone". With no native ID known (panelCatId), only its name can tell.
+  function followPanelCat() {
+    if (!state.panelCat) return "";
+    if (!state.panelCatId) return state.bots.some((b) => b.name === state.panelCat) ? "" : "gone";
+    const kept = state.bots.find((b) => String(b.native_id || b.id || "") === state.panelCatId);
+    if (!kept) return "gone";
+    if (kept.name === state.panelCat) return "";
+    state.panelCat = kept.name;
+    state.panelData = null;
+    state.ctxSnap = null;
+    ++state.panelLoad;
+    return "renamed";
+  }
+
+  // poll: the 3 s poll's own read, which makes no read before it stale (so
+  // reads slower than the poll still draw in turn).
+  async function refreshLists(poll = false) {
+    const request = ++state.listLoad;
+    if (!poll) state.listFloor = request;
     const data = await api("/xbot-api/bots");
     const groups = await api("/xbot-api/groups");
+    // Sent before a change made here, before a newer read already drawn, or
+    // before signing out (item 78): it has the lists from before (a cat since
+    // renamed under its old name), and drawing them would take back what
+    // came after.
+    if (request < state.listFloor) return;
+    state.listFloor = request + 1;
     state.bots = data.bots || [];
     state.folders = groups.folders || [];
     state.groups = groups.groups || [];
     renderLists();
     refreshBotFaces();
     syncNoChat();
+    // A cat shown inside the open group and deleted meanwhile (here or in another tab, item 78):
+    // the panel shows the group's 成员 again. Renamed meanwhile: the panel follows it and reads
+    // it under its new name (followPanelCat). Focus that was in the panel stays in it
+    // (refocusPanel); focus elsewhere is left alone.
+    const moved = followPanelCat();
+    const focused = !!moved && panel.classList.contains("open") && panel.contains(document.activeElement);
+    if (moved === "gone") { clearPanelCat(); state.tab = "members"; }
     // An open group drawer follows the record each poll brings (members edited elsewhere).
     if (state.sel && state.sel.type === "group" && panel.classList.contains("open")) paintPanel();
+    if (moved === "renamed" && panel.classList.contains("open")) loadPanel().catch(() => {});
+    if (focused && !panel.contains(document.activeElement)) refocusPanel(moved);
+  }
+
+  // Focus that was in the panel when a list read moved it off the cat's page
+  // (item 78) stays in the panel, never dropped to the page. The cat gone: as
+  // after 删除猫猫, the group's 添加猫猫, else the head's name, else the chip.
+  // Renamed (its page drawn anew under the new name; on the head, panelHead
+  // has already kept it on the same control): the new head's way back.
+  function refocusPanel(moved) {
+    const add = panelBody.querySelector(".pf-add"), ident = $("panel-ident");
+    const to = moved === "renamed" ? ident.querySelector(".pf-back") : (add && !add.disabled ? add : ident.querySelector(".pf-name"));
+    (to || $("head-chip")).focus({ preventScroll: true });
   }
 
   // The lists read again after 找回 (group-restore.js, item 72), as
@@ -6340,15 +6637,25 @@
   // drawn over its own.
   async function refreshRestored() {
     const gen = authGen;
+    // A read for a change made here, as in refreshLists (item 78).
+    const request = ++state.listLoad;
+    state.listFloor = request;
     const [data, groups] = await Promise.all([sessionJson("/xbot-api/bots"), sessionJson("/xbot-api/groups")]);
     if (gen !== authGen) return;
+    if (request < state.listFloor) return;
+    state.listFloor = request + 1;
     state.bots = data.bots || [];
     state.folders = groups.folders || [];
     state.groups = groups.groups || [];
     renderLists();
     refreshBotFaces();
     syncNoChat();
+    const moved = followPanelCat();
+    const focused = !!moved && panel.classList.contains("open") && panel.contains(document.activeElement);
+    if (moved === "gone") { clearPanelCat(); state.tab = "members"; }
     if (state.sel && state.sel.type === "group" && panel.classList.contains("open")) paintPanel();
+    if (moved === "renamed" && panel.classList.contains("open")) loadPanel().catch(() => {});
+    if (focused && !panel.contains(document.activeElement)) refocusPanel(moved);
   }
 
   async function refreshNotes() {
@@ -6489,7 +6796,8 @@
     return h.slice(0, 8) + "-" + h.slice(8, 12) + "-" + h.slice(12, 16) + "-" + h.slice(16, 20) + "-" + h.slice(20);
   }
 
-  // The open single chat's cat, as native events name it.
+  // A cat of the list as native events name it: the open single chat's, or
+  // the one shown inside the open group (item 78, state.panelCatId).
   function botCatId(name) {
     const bot = (state.bots || []).find((b) => b.name === name);
     return bot ? String(bot.native_id || bot.id || "") : "";
@@ -7111,8 +7419,12 @@
 
   function forgetOwner() {
     state.sel = null;
+    state.panelCat = "";
+    state.panelCatId = "";
     state.knownNotes = null;
     state.listSig = "";
+    // A list read still on its way is the leaving owner's (item 78).
+    state.listFloor = state.listLoad + 1;
     // The photo goes with the owner; an answer about it still on its way is dropped (item 70).
     authGen++;
     state.ownerAvatarUrl = "";
@@ -7211,6 +7523,8 @@
     sidebar.classList.add("open");
     if (window.innerWidth < 768 && panel.classList.contains("open")) {
       rememberPanel(false);
+      // Closed, the panel holds no cat of a group (item 78).
+      clearPanelCat();
       panel.classList.remove("open");
       $("head-chip").classList.remove("on");
       $("head-chip").setAttribute("aria-expanded", "false");
@@ -7221,6 +7535,7 @@
   backdrop.addEventListener("click", () => {
     state.panelTouched = true;
     sidebar.classList.remove("open");
+    clearPanelCat();
     panel.classList.remove("open");
     $("head-chip").classList.remove("on");
     $("head-chip").setAttribute("aria-expanded", "false");
@@ -7240,6 +7555,8 @@
 
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform || "");
   function panelOpen(open) {
+    // Closed, the panel holds no cat of a group (item 78): the chip and ⌘\ open the group's own details again.
+    if (!open) clearPanelCat();
     // Opening again over a scheduled-task section still in place reads its list again.
     if (open && !panel.classList.contains("open")) window.ClowderSchedules?.reopened();
     // Beside the chat the chat's column narrows or widens with it (chat-panel.js keeps the place being read).
@@ -7261,7 +7578,14 @@
     if (window.innerWidth < 768) sidebar.classList.remove("open");
     try { await loadPanel(); } catch (e) { setStatus(visibleError(e), true); }
   }
-  $("head-chip").addEventListener("click", togglePanel);
+  // The header's chip: togglePanel, except that with a cat of the group shown
+  // (item 78) it brings the open panel back to the group's details, focus
+  // staying on the chip; a face beside a reply keeps the plain toggle.
+  function chipPanel() {
+    if (panel.classList.contains("open") && inspecting()) { backToGroupPanel(); return; }
+    return togglePanel();
+  }
+  $("head-chip").addEventListener("click", chipPanel);
 
   // Putting the panel away as the owner's choice (remembered for next time):
   // the chip and a face (togglePanel), Escape, and the panel's own ×. Focus
@@ -7297,6 +7621,13 @@
     },
     changed: () => syncBackdrop(),
     toggle: togglePanel,
+    // In a group a cat's face opens that cat's own 资料 (item 78), and the same
+    // face again closes it; a face whose cat is gone does nothing. Elsewhere the chip's toggle.
+    face: (av) => {
+      if (!state.sel || state.sel.type !== "group") { togglePanel(); return; }
+      const bot = faceBot(av);
+      if (bot) inspectGroupCat(bot.name, { toggle: true });
+    },
     peer: () => !!state.peer,
   });
 
@@ -7922,6 +8253,8 @@
     repaintPanel: () => { if (panel.classList.contains("open")) paintPanel(); },
     openTab: async (tab) => {
       closePops();
+      // The open chat's own tab: in a group, the group's, not a cat shown there (item 78).
+      clearPanelCat();
       // 任务 now sits in 资料 (a group: 成员) › 高级: open it there.
       if (profileRules.opensAdvanced(tab) && state.sel) { state.tab = profileRules.home(panelKind()); profile.reveal(state.sel); }
       else state.tab = tab;
@@ -8019,8 +8352,9 @@
     resetAgent: async (name) => {
       const from = state.sel;
       await api("/xbot-api/bots/" + encodeURIComponent(name) + "/agent", { method: "PUT", body: { resetDefaults: true } });
+      forgetBotProfile(name);
       try { await refreshLists(); } catch (e) { /* the next poll reads them */ }
-      if (state.sel && state.sel.type === "bot" && state.sel.id === name && panel.classList.contains("open")) await loadPanel().catch(() => {});
+      if (panelTarget()?.type === "bot" && panelTarget().id === name && panel.classList.contains("open")) await loadPanel().catch(() => {});
       const sel = state.sel;
       const group = sel && sel.type === "group" ? (state.groups || []).find((g) => g.id === sel.id) : null;
       if (sel && (sel === from || (sel.type === "bot" ? sel.id === name : !!group && (group.members || []).map(String).includes(name)))) {
@@ -8222,11 +8556,26 @@
     editProfile: (data, opener) => openProfile(data && data.name ? data : state.panelData || {}, opener),
     pin: async (name, on) => {
       await api("/xbot-api/bots/" + encodeURIComponent(name) + "/pin", { method: "POST", body: { pinned: on } });
+      forgetBotProfile(name);
       await refreshLists();
     },
     exportChat: (name) => openExport(name),
     copyId: (name) => copyBotID(name),
     deleteCat: (name) => confirmDelete(name),
+    // A cat of the group, from its row in 成员, and the way back (item 78).
+    inspectCat: (name) => inspectGroupCat(name, { focusBack: true }),
+    backToGroup: () => backToGroupPanel({ memberFocus: true }),
+    // 发消息 on its 资料 there: its own chat, as a link to it opens one (the
+    // drawer over the chat goes, the panel beside it stays and follows, on
+    // the cat's 资料), the composer ready on a desktop (the page it was
+    // pressed on is drawn anew).
+    openChat: (name) => {
+      uncover();
+      state.tab = "profile";
+      const going = pickBot(name);
+      if (window.innerWidth >= 768) input.focus({ preventScroll: true });
+      return going;
+    },
     // A group's name or members changed: the list, the header and the drawer follow.
     // record: the group as the server answered the edit, shown at once.
     groupChanged: async (id, record) => {
@@ -8320,7 +8669,7 @@
       if (state.streaming) return;
       if (!document.hidden) refreshUpdate().catch(() => {});
       refreshNotes().catch(() => {});
-      refreshLists().catch(() => {});
+      refreshLists(true).catch(() => {});
       loadThread().catch(() => {});
     }, 3000);
   }

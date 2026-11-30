@@ -104,7 +104,7 @@ function shell(opts: { store?: Record<string, string>; composer?: string } = {})
     EMPTY_REPLY: '这次没有收到回复，请再试一次。', authenticated: true, authGen: 0, booted: false, legacyLogin: false,
     location: { search: '', hash: '', reload: () => log.push('reload') },
     sessionStorage: session,
-    state: { owner: '', ownerName: '你', ownerAvatarUrl: '', sel: null, peer: null, knownNotes: null, listSig: '', version: '', tip: '', app: false, threadLoad: 0, panelLoad: 0,
+    state: { owner: '', ownerName: '你', ownerAvatarUrl: '', sel: null, peer: null, knownNotes: null, listSig: '', version: '', tip: '', app: false, threadLoad: 0, panelLoad: 0, listLoad: 0, listFloor: 0,
       bots: [{ name: '宪宪' }, { name: '砚砚' }], groups: [{ id: 'g-1', name: '晨读', members: ['宪宪', '砚砚'] }], others: null, tab: '' },
     $: (id: string) => doc.getElementById(id),
     updateBtn, shell: shellEl, login, panel, input: { composer: true },
@@ -142,7 +142,7 @@ function shell(opts: { store?: Record<string, string>; composer?: string } = {})
   });
   vm.runInContext(read('client/public/group-restore.js'), context);
   vm.runInContext('const groupRestore = window.ClowderGroupRestore;' + UPDATE
-    + ['zhError', 'visibleError', 'apiFetch', 'sessionFetch', 'api', 'sessionJson', 'refreshStatus', 'refreshRestored', 'forgetOwner', 'showLogin', 'ownerSession', 'selectBot', 'selectGroup', 'botCatId', 'openSettings'].map(fn).join('')
+    + ['zhError', 'visibleError', 'apiFetch', 'sessionFetch', 'api', 'sessionJson', 'refreshStatus', 'followPanelCat', 'refreshRestored', 'forgetOwner', 'showLogin', 'ownerSession', 'selectBot', 'selectGroup', 'botCatId', 'openSettings'].map(fn).join('')
     + LOGIN + RESTORE_INIT, context);
   const logins: boolean[] = [];
   const showLogin = context.showLogin;
@@ -1044,7 +1044,8 @@ test('the wiring and the files: app.js notes the build where the session and sta
   assert.match(RESTORE_INIT, /groupFace: \(g\) => avatar\("", groupFace\(g\)\),\n\s+fetch: sessionFetch,\n\s+explain: \(e\) => visibleError\(e\),\n\s+restored: \(\) => refreshRestored\(\)\.catch\(\(\) => \{\}\),/);
   // After 找回 the lists are read with the session's own requests, both at once, and drawn only in the session
   // they were sent in, as refreshLists draws them (the poll's refreshLists itself is unchanged).
-  assert.match(fn('refreshRestored'), /\{\n\s+const gen = authGen;\n\s+const \[data, groups\] = await Promise\.all\(\[sessionJson\("\/xbot-api\/bots"\), sessionJson\("\/xbot-api\/groups"\)\]\);\n\s+if \(gen !== authGen\) return;\n\s+state\.bots = /);
+  // Since item 78 it is also a list read in turn (state.listLoad / listFloor): it makes every read before it stale, and draws only if none after it has.
+  assert.match(fn('refreshRestored'), /\{\n\s+const gen = authGen;\n(?:\s+\/\/[^\n]*\n)*\s+const request = \+\+state\.listLoad;\n\s+state\.listFloor = request;\n\s+const \[data, groups\] = await Promise\.all\(\[sessionJson\("\/xbot-api\/bots"\), sessionJson\("\/xbot-api\/groups"\)\]\);\n\s+if \(gen !== authGen\) return;\n\s+if \(request < state\.listFloor\) return;\n\s+state\.listFloor = request \+ 1;\n\s+state\.bots = /);
   const drawn = (body: string) => body.slice(body.indexOf('state.bots = ')).split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('//'));
   assert.deepEqual(drawn(fn('refreshRestored')), drawn(fn('refreshLists')), 'drawn as refreshLists draws them');
   assert.match(fn('sessionJson'), /const res = await sessionFetch\(path, \{ method: "GET", credentials: "same-origin" \}\);/);

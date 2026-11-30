@@ -19,10 +19,11 @@
 //
 // Also here: a cat's face beside its reply does what the header's identity
 // chip does (one delegated listener on the history, so redrawn and repainted
-// rows need nothing of their own); a second click where the chip was, after
-// it opened the panel beside the chat and moved from under the pointer,
-// closes it again; and the drawer taking an open panel over from beside the
-// chat shows its scrim at once instead of fading it in (item 69).
+// rows need nothing of their own; in a group the shell opens that cat's own
+// 资料 instead, item 78); a second click where the chip was, after it opened
+// the panel beside the chat and moved from under the pointer, closes it
+// again; and the drawer taking an open panel over from beside the chat shows
+// its scrim at once instead of fading it in (item 69).
 (() => {
   "use strict";
   // The chat's own width beside the panel, at the least, in px. Chosen by
@@ -40,7 +41,7 @@
   // How far the pointer may drift and still be "the same spot", in px.
   const REACH = 6;
 
-  let H = {}, main = null, panel = null, header = null, armed = null;
+  let H = {}, main = null, panel = null, header = null, armed = null, wasOpen = false;
 
   // Room for both: a desktop window, and a card wide enough for the panel and
   // a chat of CHAT px beside it.
@@ -83,10 +84,19 @@
   function disarm() {
     if (armed) arm(null);
   }
-  // After app.js's own click on the chip (togglePanel, bound before init):
-  // the panel is open now, so this click opened it.
+  // Before app.js's own click on the chip (capture on the chip itself): was
+  // the panel open when this click came? Since item 78 the chip also takes
+  // an open panel from a cat of the group back to the group's details: it
+  // stays open, the chat's column does not narrow and the chip does not move.
+  function beforeChip() {
+    wasOpen = typeof H.open === "function" && !!H.open();
+  }
+  // After app.js's own click on the chip (bound before init): the panel is
+  // open now and was not before, so this click opened it.
   function onChip(ev) {
-    if (beside() && typeof H.open === "function" && H.open() && pointed(ev)) arm({ x: ev.clientX || 0, y: ev.clientY || 0 });
+    const opened = !wasOpen;
+    wasOpen = false;
+    if (opened && beside() && typeof H.open === "function" && H.open() && pointed(ev)) arm({ x: ev.clientX || 0, y: ev.clientY || 0 });
   }
   // The card's clicks, before whatever is under the pointer gets them
   // (capture): the second one lands in the header or in the panel's head.
@@ -157,14 +167,17 @@
   // A cat's face beside its reply (app.js marks it pb-face: a cat the history
   // knows, never the neutral tile of an unknown speaker; the read-only
   // exchange between two cats draws no such face). Not while the chip is
-  // disabled, nor for a click that ends a text selection.
+  // disabled, nor for a click that ends a text selection. The shell is told
+  // which face (face(): in a group it opens that cat's own 资料, item 78);
+  // without that hook it is the chip's toggle.
   function onFace(ev) {
     const face = ev.target && typeof ev.target.closest === "function" ? ev.target.closest(".pb-face") : null;
     if (!face || (ev.button && ev.button !== 0)) return;
     if (!H.chip || H.chip.disabled || (typeof H.peer === "function" && H.peer())) return;
     const sel = typeof window.getSelection === "function" ? window.getSelection() : null;
     if (sel && !sel.isCollapsed && String(sel)) return;
-    if (typeof H.toggle === "function") H.toggle();
+    if (typeof H.face === "function") H.face(face);
+    else if (typeof H.toggle === "function") H.toggle();
   }
 
   // Hooks from app.js:
@@ -176,7 +189,9 @@
   //   open()          the panel is open;
   //   keep()          note the place being read; returns what puts it back;
   //   changed(beside) the mode changed (the shell's scrim follows);
-  //   toggle()        what a click on the chip does;
+  //   toggle()        what a click on the chip does (closing it again);
+  //   face(el)        what a click on a cat's face beside its reply does
+  //                   (optional: else toggle());
   //   peer()          the read-only exchange between two cats is shown.
   function init(hooks) {
     H = hooks || {};
@@ -185,6 +200,7 @@
     if (H.thread && typeof H.thread.addEventListener === "function") H.thread.addEventListener("click", onFace);
     if (H.chip && typeof H.chip.addEventListener === "function") {
       header = (typeof H.chip.closest === "function" && H.chip.closest(".top")) || H.chip.parentElement || null;
+      H.chip.addEventListener("click", beforeChip, true);
       H.chip.addEventListener("click", onChip);
       if (main && typeof main.addEventListener === "function") main.addEventListener("click", onSpot, true);
     }

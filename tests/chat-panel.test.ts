@@ -24,7 +24,7 @@ const css = read('client/public/chat-panel.css');
 const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
 
 // ---------------------------------------------------------------- the module
-type Opts = { card?: number; panel?: number; viewport?: number; peer?: boolean; open?: boolean; observer?: boolean };
+type Opts = { card?: number; panel?: number; viewport?: number; peer?: boolean; open?: boolean; observer?: boolean; face?: boolean; back?: { on: boolean } };
 function place(opts: Opts = {}) {
   const doc = new Doc();
   const h = (tag: string, cls = '', id = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (id) e.id = id; return e; };
@@ -48,6 +48,7 @@ function place(opts: Opts = {}) {
   vm.runInNewContext(read('client/public/chat-panel.js'), { window });
   const P = window.ClowderPanel;
   const log: string[] = [];
+  const faces: Any[] = [];
   const beside = () => main.classList.contains('pb-beside');
   P.init({
     main, panel, thread, chip,
@@ -55,6 +56,8 @@ function place(opts: Opts = {}) {
     keep: () => { log.push('keep:' + (beside() ? 'beside' : 'drawer')); return () => log.push('restore:' + (beside() ? 'beside' : 'drawer')); },
     changed: (now: boolean) => log.push('changed:' + now),
     toggle: () => log.push('toggle'),
+    // Item 78: the shell told which face (app.js's face hook).
+    ...(opts.face ? { face: (el: Any) => { faces.push(el); log.push('face'); } } : {}),
     peer: () => !!opts.peer,
   });
   // The card changes width (the window, the sidebar's grip, the rail, the desktop shell's margins).
@@ -62,7 +65,7 @@ function place(opts: Opts = {}) {
     main.clientWidth = width; window.innerWidth = viewport;
     for (const o of sized) if (o.target === main) o.cb();
   };
-  return { doc, h, main, chat, thread, chip, panel, P, log, beside, card, window, listeners, sized, select: (text: string) => { selection = { isCollapsed: !text, toString: () => text }; } };
+  return { doc, h, main, chat, thread, chip, panel, P, log, faces, beside, card, window, listeners, sized, select: (text: string) => { selection = { isCollapsed: !text, toString: () => text }; } };
 }
 
 test('item 50: one decision from the card itself — beside where the card holds the panel and a chat of 420px on a desktop window, else the drawer', () => {
@@ -211,7 +214,9 @@ test('app.js marks only a known cat\'s face, with no tooltip and no tab stop or 
   calls.length = 0;
   await shell.togglePanel();
   assert.deepEqual(calls, ['remember:true', 'panelOpen:true', 'status:读不到']);
-  assert.match(app, /\$\("head-chip"\)\.addEventListener\("click", togglePanel\);/);
+  // Item 78: the chip's click is chipPanel, which is togglePanel unless a cat of the group is shown (then: back to the group's details).
+  assert.match(app, /\$\("head-chip"\)\.addEventListener\("click", chipPanel\);/);
+  assert.match(take('chipPanel'), /\{\n\s+if \(panel\.classList\.contains\("open"\) && inspecting\(\)\) \{ backToGroupPanel\(\); return; \}\n\s+return togglePanel\(\);\n\s+\}/);
   assert.match(app, /panelPlace\.init\(\{[\s\S]*?\n\s+toggle: togglePanel,\n/, 'the face goes through the chip\'s own function');
 });
 
@@ -224,6 +229,8 @@ test('panelOpen goes through the module only when the open state changes, so the
     $: () => chip,
     setTip: () => {}, syncBackdrop: () => calls.push('syncBackdrop'),
     panelPlace: { moved: (change: () => void) => { calls.push('moved'); change(); } },
+    // Item 78: closed, the panel holds no cat of a group.
+    clearPanelCat: () => calls.push('clearPanelCat'),
   };
   vm.runInNewContext(take('panelOpen') + 'this.panelOpen = panelOpen;', ctx);
   ctx.panelOpen(true);
@@ -234,6 +241,8 @@ test('panelOpen goes through the module only when the open state changes, so the
   ctx.panelOpen(false);
   assert.equal(panel.classList.contains('open'), false);
   assert.equal(calls.filter((c) => c === 'moved').length, 2);
+  assert.deepEqual(calls.filter((c) => c === 'clearPanelCat'), ['clearPanelCat'], 'only closing puts a cat of the group away (item 78)');
+  assert.ok(calls.indexOf('clearPanelCat') < calls.lastIndexOf('moved'), 'before the panel goes');
 });
 
 test('the scrim is only the drawer\'s: beside the chat nothing dims, whatever the window; the phone\'s list drawer keeps its backdrop', () => {
@@ -444,14 +453,21 @@ test('item 51: the corner holds only the ×, built once for every chat (a chat c
   const sync = take('syncPanelChrome');
   assert.doesNotMatch(sync, /panel-actions/, 'the corner is not touched on a repaint');
   let closed = 0;
-  const ctx: Any = { state: { sel: null }, profileRules: { key: (sel: Any) => (sel ? sel.type + ':' + sel.id : '') }, closePanelMenu: () => { closed++; } };
-  vm.runInNewContext('var chromeBot = "";' + sync + 'this.sync = syncPanelChrome;', ctx);
+  const ctx: Any = { state: { sel: null, panelCat: '' }, profileRules: { key: (sel: Any) => (sel ? sel.type + ':' + sel.id : '') }, closePanelMenu: () => { closed++; } };
+  vm.runInNewContext('var chromeBot = "";' + take('inspecting') + sync + 'this.sync = syncPanelChrome;', ctx);
   ctx.state.sel = { type: 'bot', id: '团子' }; ctx.sync();
   assert.equal(closed, 1);
   ctx.sync(); ctx.sync();
   assert.equal(closed, 1, 'a poll for the same chat keeps an open menu');
   ctx.state.sel = { type: 'group', id: 'g1' }; ctx.sync();
   assert.equal(closed, 2, 'another chat: the old one\'s menu goes');
+  // Item 78: a cat shown inside the group is a chat of its own here — to it, to another and back, the menu goes; a poll keeps it.
+  ctx.state.panelCat = '团子'; ctx.sync(); ctx.sync();
+  assert.equal(closed, 3);
+  ctx.state.panelCat = '砚砚'; ctx.sync();
+  assert.equal(closed, 4);
+  ctx.state.panelCat = ''; ctx.sync();
+  assert.equal(closed, 5);
 });
 
 test('item 51: 编辑资料 from the head\'s portrait opens the same dialog with the chat\'s loaded 资料, and closing it (saved, cancelled, Escape) gives focus back to that portrait; gone, to this chat\'s portrait, else the chip', () => {
@@ -570,7 +586,8 @@ function header(opts: Opts & { mo?: boolean } = {}) {
     P.moved(() => panel.classList.toggle('open', open));
     syncBackdrop();
   };
-  chip.addEventListener('click', toggle);
+  // app.js's chipPanel (item 78): with a cat of the group shown (back.on) the open panel goes back to the group's details, open.
+  chip.addEventListener('click', () => { if (opts.back && opts.back.on && panel.classList.contains('open')) { opts.back.on = false; log.push('back'); return; } toggle(); });
   more.addEventListener('click', (ev: Any) => { ev.stopPropagation(); log.push('more'); });
   update.addEventListener('click', () => log.push('update'));
   edit.addEventListener('click', () => log.push('edit'));
@@ -768,6 +785,54 @@ test('item 69 review: where the card is only a little wider than the line (1100�
   assert.equal(t.defaultPrevented, false);
   assert.equal(s.open(), true);
   assert.equal(s.armed(), false);
+});
+
+test('item 78: the chip taking an open panel from a cat of the group back to the group\'s details leaves it open beside the chat — the chat did not narrow and the chip did not move, so no second click is awaited (what is under the pointer stays itself); closed, the chip opening it still waits for one', () => {
+  const back = { on: true };
+  const s = header({ card: 1152, open: true, back });
+  assert.equal(s.P.beside(), true);
+  s.log.length = 0;
+  s.click(s.chip, 600, 28);
+  assert.deepEqual(s.log, ['back']);
+  assert.equal(s.open(), true, 'still open');
+  assert.equal(s.armed(), false, 'nothing moved: no second click awaited');
+  s.click(s.more, 602, 30);
+  assert.deepEqual(s.log, ['back', 'more'], '⋯ is ⋯');
+  // The group's details shown: the chip closes, and opening again beside the chat waits for the second click (item 69).
+  s.click(s.chip, 600, 28);
+  assert.equal(s.open(), false);
+  assert.equal(s.armed(), false);
+  s.click(s.chip, 600, 28);
+  assert.equal(s.open(), true);
+  assert.equal(s.armed(), true);
+  s.log.length = 0;
+  s.click(s.more, 602, 30);
+  assert.deepEqual(s.log, ['toggle'], 'closed again; ⋯ got nothing');
+  // The chip's own capture comes first: before app.js's click, whatever was bound before init.
+  assert.match(read('client/public/chat-panel.js'), /H\.chip\.addEventListener\("click", beforeChip, true\);\n\s+H\.chip\.addEventListener\("click", onChip\);/);
+});
+
+test('item 78: a face beside a reply is handed to the shell as the face itself (face(el): in a group it opens that cat\'s own 资料, and the same face closes it), under the same rules as before — not the neutral tile, a right click, a click ending a selection, a disabled chip or the two-cat exchange; without the hook it is the chip\'s toggle', () => {
+  const s = place({ face: true });
+  const face = s.h('span', 'avatar pb-face'), art = s.h('svg'), tile = s.h('span', 'avatar');
+  face.append(art); s.thread.append(face, tile);
+  art.click();
+  assert.deepEqual(s.log.filter((l) => l === 'face' || l === 'toggle'), ['face']);
+  assert.ok(s.faces[0] === face, 'the face itself, not what was clicked inside it');
+  tile.click();
+  face.dispatch('click', { button: 2 });
+  s.select('一段字');
+  face.click();
+  s.select('');
+  s.chip.disabled = true;
+  face.click();
+  assert.equal(s.faces.length, 1);
+  assert.equal(s.log.includes('toggle'), false);
+  const peer = place({ face: true, peer: true });
+  const f = peer.h('span', 'avatar pb-face'); peer.thread.append(f); f.click();
+  assert.equal(peer.faces.length, 0);
+  // app.js hands it: a group's face opens its cat (inspectGroupCat with toggle), a single chat's toggles the panel.
+  assert.match(app, /panelPlace\.init\(\{[\s\S]*?\n\s+face: \(av\) => \{\n\s+if \(!state\.sel \|\| state\.sel\.type !== "group"\) \{ togglePanel\(\); return; \}\n\s+const bot = faceBot\(av\);\n\s+if \(bot\) inspectGroupCat\(bot\.name, \{ toggle: true \}\);\n\s+\},/);
 });
 
 test('item 69: an open panel that becomes the drawer because the room went shows its scrim at once (pb-instant, set before the shell shows it), at any width; the class goes before the scrim does when the room comes back, when the owner opens or closes the panel (the drawer fades in and out as ever) and when the scrim is hidden any other way; closed, narrowing sets nothing', () => {
