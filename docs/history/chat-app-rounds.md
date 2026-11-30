@@ -407,6 +407,15 @@
 
 **前端**：已完成并合入（第 76 项，`e7307c7f`）：由本机 Claude Code（`claude-opus-5-5`，xhigh）实现。`chat-experience*` 在每条记忆卡片「来源」同行右侧提供按状态裁剪的「修改」「采用要点」「停用」「忘掉」链接，原位编辑保留引用原话只读、仅提交实际改动字段，停用与忘掉经卡片内二次确认且默认聚焦「取消」，执行成功后重读原生列表才展示完成状态，并在抽屉重绘、局部重读失败或并发编辑其他条目时保持输入草稿、选区与键盘焦点不丢失。经过 Codex（`gpt-6-astra`，xhigh）两轮只读检视，5 条局部重读与跨条目焦点边界全部修正。全量相关测试通过。
 
+<a id="round-41"></a>
+### 第 41 轮 · 主人称呼设置与测试假 DOM 防爆加固（2026-11-30）
+
+**内容**：按使用者拍板推进并完成 `D-09`（猫怎么称呼你），同时根治 Node 24 下前端假 DOM 节点引用断言失败时展开整棵文档与闭包导致内存暴涨的隐患。
+
+**后端（适配层）**：已完成并合入（`4bb34aa4`）：新增 `GET`/`PUT /xbot-api/owner/nickname`，并在 `GET /xbot-api/session` 中附带 `owner_nickname` 与按其计算的 `owner_name`。直接对接未打补丁原生 `GET /api/config` 与 `PATCH /api/config/co-creator`（沿用上游 `coCreatorNickname` 规则，预填「大当家」且非 `nicknameSource === 'user'` 时视为未设置；补丁仅携带 `name`、`mentionPatterns` 与 `nickname`，由原生保留并发更新的 `aliases`、`timeZone`、`avatar`、`color`，并二次核对响应快照，Bot 不另建称呼存储）。详见 [接口范围](../xbot-api.md)。
+
+**前端与测试基础设施**：已完成并合入（第 77 项，`4bb34aa4`）：前端由本机 Claude Code（`claude-opus-5-5`，xhigh）实现。`owner-avatar.js` 在「设置 › 通用」头像卡片第二行提供「猫怎么称呼你」输入、保存与恢复默认，读取失败锁定避免误覆盖，网络中断或 `5xx` 等未确认结果如实提示「没能确认是否已保存」并提供「重试」回读核对，确认后实时联动侧栏「我」菜单与问候语。`tests/fake-dom.ts` 对齐浏览器 DOM 将 `doc`、`parent`、`kids`、`listeners` 设为不可枚举（`enumerable: false`）并补单行 `[util.inspect.custom]()`，`tests/owner-avatar-ui.test.ts` 将 24 处节点引用比较改为布尔断言 `same()` 并增加 `< 100 ms` 失败耗时回归护栏。经过 Codex（`gpt-6-astra`，xhigh）只读检视，2 条并发字段保留与未确认保存措辞问题全部修正。全量相关测试通过。
+
 ## 部署记录
 
 部署的做法在 [验证环境与部署](../operations.md)。第 17、18 轮的部署、2026-11-26 日常实例换引擎和 2026-11-27 部署「同一时间只有一只猫」只写在上面各轮自己的记录里，换引擎的经过另见 [上游维护记录](upstream-records.md)。

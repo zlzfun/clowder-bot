@@ -86,6 +86,33 @@
 .oa-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--x-s3); margin-left: auto; }
 .setpage .oa-acts .btn[aria-disabled="true"] { opacity: .5; cursor: default; }
 
+/* 猫怎么称呼你 in 设置 → 通用 (owner-avatar.js; item 77): the card's second
+   row, its name at the start and, at the end, a field as tall as the buttons
+   beside it (.oa-acts, as 头像's) and filled as 主题's select is (app.css
+   .setselect: --x-fill-2, --x-fill-3 under the pointer, the same focus ring).
+   The name keeps one line; where the line is too short for the field to
+   keep a usable width, the field and its buttons take the next line, and on
+   a phone (600px and narrower, where app.css lets a .setrow wrap) they always
+   do, the field as wide as it goes. While the row does nothing (a read that
+   failed) the field looks as a disabled .btn does. A failed read is one
+   quiet line under the card with 重试, as 已删除的群聊's. */
+.setrow.oa-nick-row { flex-wrap: wrap; }
+.oa-nick-row > .tx { flex: 1 0 auto; white-space: nowrap; }
+.oa-nick-acts { flex: 1 1 240px; flex-wrap: nowrap; min-width: 0; }
+.oa-nick-input { flex: 0 1 168px; width: 168px; min-width: 88px; height: 32px; padding: 0 var(--x-s4); border: 0; border-radius: var(--x-r-sm); background: var(--x-fill-2); color: var(--x-text); }
+.oa-nick-input::placeholder { color: var(--x-muted); }
+.oa-nick-input:hover { background: var(--x-fill-3); }
+.setpage .oa-nick-input:focus-visible { outline: 2px solid var(--x-muted); outline-offset: 2px; }
+.setpage .oa-nick-input[aria-disabled="true"], .setpage .oa-nick-retry[aria-disabled="true"] { opacity: .5; cursor: default; }
+.oa-nick-err { display: flex; align-items: center; gap: var(--x-s3); margin-top: var(--x-s3); }
+.oa-nick-err[hidden] { display: none; }
+.oa-nick-err .error { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.setpage .oa-nick-retry { flex: none; }
+@media (max-width: 600px) {
+  .oa-nick-acts { flex-basis: 100%; }
+  .oa-nick-input { flex: 1 1 auto; width: auto; }
+}
+
 /* 已删除的群聊 in 设置 → 通用 (group-restore.js; item 72): a card of its own,
    the last in the pane, there only while it has rows or a read failed. A row is a
    group's face as the sidebar draws it (the seam is the card's own fill), its

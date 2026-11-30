@@ -20,6 +20,7 @@ UI 保留 Bot 名称和文件夹概念，实际成员、执行和历史以 Clowd
 | 上下文压缩 | 原生 `POST /api/threads/:threadId/sessions/:catId/compact-native`；工具不支持时保留原生错误 |
 | 定时任务 | 每猫 `/bots/:name/routines` 映射原生 reminder 模板及 `/api/schedule/tasks`（周期正文编辑走原生 `POST /api/schedule/tasks/:id/parameters`；列表里的猫归属与正文、按 UUID 幂等创建、一次任务结束后保留、完整正文投递依赖外置补丁 P006 `patches/0006-bot-schedules.patch`）；详见 [接口说明](schedules-api.md) |
 | 头像/文件夹/置顶 | Bot presentation store（含使用者头像 `GET/POST/DELETE /xbot-api/owner/avatar` 与 `/session` 的 `owner_avatar_url`） |
+| 主人称呼 | 原生 `GET /api/config` 与 `PATCH /api/config/co-creator`（`GET/PUT /xbot-api/owner/nickname` 与 `/session` 的 `owner_nickname`、`owner_name`）：读出并按原生 `coCreatorNickname` 规则解析（非用户自设的默认「大当家」视作未设置，`owner_nickname` 为 `""`、`owner_name` 为「你」）；`PUT /xbot-api/owner/nickname` 接受 `{nickname: string \| null}`，去首尾空白后拒绝控制字符/换行及超过 64 字的输入（400），进程内串行化先读 `GET /api/config` 取必填的 `name` 与 `mentionPatterns`（省略可选的 `aliases`、`timeZone`、`avatar`、`color` 交由原生保留，避免覆盖并发原生配置修改），写回原生（清空或 `null` 时传 `nickname: null`）并核对返回的 `config.coCreator` 快照存在且与请求一致后才返回 `{nickname, owner_name}` |
 | 每只猫的强调色 | `bots[].accent {primary, secondary}` 取自原生成员的 `color`（只在两个值都是 `#rrggbb` 时下发），供聊天里做低调的强调色 |
 
 运行面板补充原生队列、会话链、原生消息分页、记忆 catalog/search、Agent 与审批。F306 `question`/`approval`/`elicitation`/`conversation_decision` 已适配到聊天卡片与 `GET/POST /xbot-api/<bots|groups>/:chat/approvals`（通过原生 `/api/runtime-interactions/:id[/respond|/reject]` 使用原生 `revision`、`cardRef`、`operationId` 并核对终态）；其他支持内联操作的审批按原生 manifest 转发；资料更新（F231）的同意（原生要求先核对差异）及极少数不支持内联的子类型保留在运行面板回答，不会自动批准。

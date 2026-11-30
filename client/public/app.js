@@ -60,6 +60,10 @@
     knownNotes: null,
     owner: "",
     ownerName: "",
+    // What the cats call the owner as the session last said it (owner_nickname;
+    // "" for the cats' own way): 设置 → 通用's 猫怎么称呼你 (item 77). ownerName
+    // (owner_name: the name, else 你) is what the sidebar and the greeting say.
+    ownerNickname: "",
     // The owner's own photo as the session last said it (owner_avatar_url; "" for
     // the drawn person): the sidebar's face and 设置 → 通用's 头像 (item 70).
     ownerAvatarUrl: "",
@@ -175,10 +179,10 @@
     return res;
   }
 
-  // apiFetch's rules for a request of the session it was sent in (item 72; as
-  // 头像's own, ownerAvatar.init below): an answer that lands after the
-  // session ended (authGen moved on) answers to no one, so a 401 from before
-  // never signs the next sign-in out.
+  // apiFetch's rules for a request of the session it was sent in (item 72;
+  // 头像's and, since item 77, 猫怎么称呼你's too: ownerAvatar.init below): an
+  // answer that lands after the session ended (authGen moved on) answers to
+  // no one, so a 401 from before never signs the next sign-in out.
   async function sessionFetch(path, opt, serverError) {
     const gen = authGen;
     let res = null;
@@ -507,6 +511,9 @@
     // As in forgetOwner: the photo goes with the session, and an answer about it
     // still on its way is not drawn over the next sign-in's (item 70).
     state.ownerAvatarUrl = "";
+    // So does what the cats call the owner (item 77); the next session says it again.
+    state.ownerNickname = "";
+    state.ownerName = "";
     ownerAvatar.reset();
     renderMe();
     // 刷新更新 and 已删除的群聊 go with the session too (item 72).
@@ -7083,6 +7090,9 @@
       state.ownerName = data.owner_name || "";
       const session = await api("/xbot-api/session");
       state.ownerAvatarUrl = ownerAvatar.urlOf(session.owner_avatar_url);
+      // What the cats call the owner (item 77): the session's, over the sign-in's own owner_name.
+      state.ownerNickname = session.owner_nickname || "";
+      state.ownerName = session.owner_name || state.ownerName;
       state.version = session.version || "";
       state.tip = session.tip || "";
       state.app = !!session.app;
@@ -7106,6 +7116,9 @@
     // The photo goes with the owner; an answer about it still on its way is dropped (item 70).
     authGen++;
     state.ownerAvatarUrl = "";
+    // So does what the cats call the owner (item 77).
+    state.ownerNickname = "";
+    state.ownerName = "";
     ownerAvatar.reset();
     renderMe();
     // 刷新更新 and 已删除的群聊 go with the owner too (item 72).
@@ -7419,6 +7432,8 @@
     if (home) return;
     // 已删除的群聊 (group-restore.js, item 72): read only when 通用 is shown.
     if (section === "general") groupRestore.open();
+    // 猫怎么称呼你 (owner-avatar.js, item 77): read again each time too.
+    if (section === "general") ownerAvatar.open?.();
     try {
       if (section === "persona") {
         // The pane keeps its persona ID; it now lists 模板 (cat-templates.js).
@@ -8023,27 +8038,24 @@
   });
   // 头像 in 设置 → 通用 (owner-avatar.js, item 70): the owner's photo, kept by
   // the server; what it answers is drawn here (renderMe) and there at once.
-  // Its requests follow apiFetch's rules, but one sent before the session
-  // ended (authGen moved on) answers to no one: a 401 from the old session
-  // never signs the next sign-in out, and nothing is said (owner-avatar.js
-  // drops the answer too).
+  // 猫怎么称呼你 under it (item 77): what the cats call the owner, the
+  // engine's own setting; the name it answers is the sidebar's and the
+  // greeting's at once. Its requests are the session's (sessionFetch:
+  // apiFetch's rules, but one sent before the session ended answers to no
+  // one, so a 401 from the old session never signs the next sign-in out, and
+  // nothing is said; owner-avatar.js drops the answer too); a save keeps the
+  // server's own words for a 5xx, which say whether the name was saved.
   ownerAvatar.init({
     url: () => state.ownerAvatarUrl,
     changed: (url) => { state.ownerAvatarUrl = url; renderMe(); },
-    fetch: async (path, opt) => {
-      const gen = authGen;
-      let res = null;
-      try { res = await fetch(path, opt); } catch (e) {}
-      if (gen !== authGen) throw new Error("signed out meanwhile");
-      if (!res) throw new Error("连不上 clowder-bot");
-      if (res.status === 401 && authenticated) showLogin(true);
-      if (res.status >= 500) {
-        const err = new Error("服务出了点问题，请稍后再试。");
-        err.status = res.status;
-        throw err;
-      }
-      return res;
+    nickname: () => state.ownerNickname,
+    nicknameChanged: (nickname, ownerName) => {
+      state.ownerNickname = nickname;
+      state.ownerName = ownerName || nickname || "你";
+      renderMe();
+      paintGreeting();
     },
+    fetch: sessionFetch,
     explain: (e) => visibleError(e),
   });
   // 已删除的群聊 in 设置 → 通用 (group-restore.js, item 72): read when 通用 is
@@ -8347,6 +8359,7 @@
     booted = true;
     state.owner = (data && data.owner) || "";
     state.ownerName = (data && data.owner_name) || "";
+    state.ownerNickname = (data && data.owner_nickname) || "";
     state.ownerAvatarUrl = ownerAvatar.urlOf(data && data.owner_avatar_url);
     state.version = (data && data.version) || "";
     state.tip = (data && data.tip) || "";
