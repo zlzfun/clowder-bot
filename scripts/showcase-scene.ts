@@ -5,15 +5,16 @@
 // shapes the pinned engine stores them, and read by the real adapter and the
 // real interface; nothing in the product knows about this file.
 //
-// A cat thinks with its template's tool. The three whose tool the app can connect
-// (Claude Code, Codex, Kimi — the showcase's computer has all three) are made
-// through the adapter's own creation, as an owner would make them. The other
-// five are placed as members the engine itself has — the app shows and talks
-// to any cat the engine has, it only cannot make new ones on those tools. They
-// are stand-ins for the looks of the list, not evidence that those tools run:
-// four copy their breed's default member in the pinned upstream (id, client,
-// model); 鲸鲸 has a template upstream but no breed, so its record is only
-// what a member on the DSH runtime would roughly look like. Their replies are
+// A cat thinks with its template's tool. The five whose tool the app can connect
+// (Claude Code, Codex, Kimi and OpenCode — the showcase's computer has all four;
+// OpenCode is both 小狸花's and 金哥's) are made through the adapter's own
+// creation, as an owner would make them. The other three are placed as members
+// the engine itself has — the app shows and talks to any cat the engine has, it
+// only cannot make new ones on those tools. They are stand-ins for the looks of
+// the list, not evidence that those tools run: two copy their breed's default
+// member in the pinned upstream (id, client, model); 鲸鲸 has a template
+// upstream but no breed, so its record is only what a member on the DSH runtime
+// would roughly look like. Their replies are
 // canned like everyone's here, in Claude Code's event shapes; what a reply
 // from those tools looks like in the app has not been seen on a real engine.
 // Groups, read positions, the pin and the uploaded
@@ -153,7 +154,7 @@ class Chat {
   constructor(private native: PreviewNative, readonly threadId: string) { this.list = native.messages.get(threadId) ?? []; native.messages.set(threadId, this.list); }
   /** `at`, or just after the previous line when the clock arithmetic would put it earlier. */
   time(at: number) { return this.last = Math.max(at, this.last + 20_000); }
-  private push(message: NativeMessage) { this.list.push(message); return message; }
+  push(message: NativeMessage) { this.list.push(message); return message; }
   say(at: number, content: string, more: Partial<NativeMessage> = {}) {
     const time = this.time(at);
     return this.owner = this.push({ id: this.native.id(time), type: 'user', catId: null, timestamp: time, content, ...more });
@@ -207,12 +208,11 @@ export async function seedShowcase({ native, base }: { native: PreviewNative; ba
   };
 
   // One cat per template, called what the template calls its cat, thinking with the template's own tool.
-  // A member the engine has for a cat whose tool the app cannot connect cats to. Four are their breed's default member in
+  // A member the engine has for a cat whose tool the app cannot connect cats to. Two are their breed's default member in
   // the pinned upstream (id, client, model); upstream has no DSH breed, so 鲸鲸's record is a stand-in (see the header).
   const engineMade: Record<string, { id: string; clientId: string; defaultModel: string; carrier?: string }> = {
     siamese: { id: 'gemini', clientId: 'google', defaultModel: 'Gemini 3.1 Pro (High)' }, dsh: { id: 'dsh', clientId: 'acp', defaultModel: '', carrier: 'acp' },
-    'dragon-li': { id: 'glm52', clientId: 'opencode', defaultModel: 'zhipu/glm-5.2' }, bengal: { id: 'antigravity', clientId: 'antigravity', defaultModel: 'gemini-3.1-pro' },
-    'golden-chinchilla': { id: 'opencode', clientId: 'opencode', defaultModel: 'claude-opus-4-6' } };
+    bengal: { id: 'antigravity', clientId: 'antigravity', defaultModel: 'gemini-3.1-pro' } };
   const cats: Record<string, NativeCat> = {}, threads: Record<string, string> = {};
   for (const [face, breed, roleDescription, personality, teamStrengths, name] of catTemplates) {
     const member = engineMade[face];
@@ -264,10 +264,33 @@ export async function seedShowcase({ native, base }: { native: PreviewNative; ba
         { id: 'c', text: '（建议）保存失败时把笔记留在本地草稿里' }] },
       { id: 'patch', kind: 'diff', v: 1, filePath: 'src/notes/save.js', diff: patch }] });
     room.say(start + 5 * MIN, '前两条改了，第三条下个版本做。');
-    const last = room.reply(maine, start + 6 * MIN, '看过了，前两条没问题。第三条我记成后续，别忘了。', { blocks: [
+    room.reply(maine, start + 6 * MIN, '看过了，前两条没问题。第三条我记成后续，别忘了。', { blocks: [
       { id: 'state', kind: 'checklist', v: 1, title: '现在的状态', items: [{ id: 'a', text: '检查 res.ok，失败时抛出带状态码的错误', checked: true },
         { id: 'b', text: '请求头加上 Content-Type: application/json', checked: true }, { id: 'c', text: '保存失败时把笔记留在本地草稿里（下个版本）' }] }] });
-    await seen(maine, room, last);
+    // Before it runs the tests it asks where, the way Codex asks in the middle of a turn: the engine keeps the question (a
+    // runtime interaction, F306) and puts a card for it into the conversation, in the shapes of the pinned upstream
+    // (RuntimeInteractionCardPublisher). The owner answers in that card; the stand-in then lets the turn go on.
+    room.say(start + 9 * MIN, '合并前再跑一遍测试。');
+    const asked = room.time(start + 9 * MIN + 40_000), interactionId = 'showcase-env-' + randomUUID().slice(0, 8), blockId = `runtime-interaction:${interactionId}`;
+    const title = '测试在哪个环境跑？';
+    const card = room.push({ id: native.id(asked), type: 'assistant', catId: maine.id, timestamp: asked, content: `需要你回答：${title}`,
+      extra: { runtimeInteractionCard: { version: 1, interactionId, blockId, requestKind: 'question' },
+        rich: { v: 1, blocks: [{ id: blockId, kind: 'card', v: 1, title, tone: 'info', fields: [{ label: '来源', value: 'openai' }],
+          meta: { kind: 'runtime_interaction', interactionId, interactionKind: 'question' } }] } } });
+    native.runtimeInteractions.set(interactionId, { status: 'pending', revision: 1, cardRef: { threadId: room.threadId, messageId: card.id, blockId },
+      request: { version: 1, interactionId, kind: 'question', createdAt: asked, title,
+        owner: { userId: 'showcase-owner', threadId: room.threadId, catId: maine.id, invocationId: randomUUID() },
+        provider: { providerId: 'openai', method: 'item/tool/requestUserInput', requestId: 1 },
+        questions: [{ id: 'env', header: '环境', question: title, isOther: true,
+          options: [{ label: '测试', description: '本地的测试数据，几十秒跑完' }, { label: '预发', description: '接近线上的配置，要几分钟' }] }] } });
+    native.answered = (id, _interaction, response) => {
+      if (id !== interactionId) return;
+      const said = response?.answers?.env, picked = Array.isArray(said) && typeof said[0] === 'string' && said[0].trim() ? said[0].trim().replace(/环境$/, '').slice(0, 20) || '测试' : '测试';
+      room.reply(maine, Date.now(), `在${picked}环境跑完了：38 项全部通过，可以合并。`, { blocks: [
+        { id: 'tests', kind: 'card', v: 1, title: '测试结果', tone: 'success', fields: [{ label: '环境', value: picked }, { label: '通过', value: '38 / 38' }, { label: '用时', value: '41 秒' }] }] });
+      native.emit(room.threadId, { type: 'thread_updated' });
+    };
+    await seen(maine, room, card);
     live.set(room.threadId, cat => ({ think: 700,
       steps: steps(cat, [], [['command_execution', { command: "/bin/zsh -lc 'rg -n \"export\" src/notes'" }], ['command_execution', { command: "/bin/zsh -lc 'sed -n 1,60p src/notes/export.js'" }]]),
       reply: '看了导出那段。只有一处要动，其余可以合。',
