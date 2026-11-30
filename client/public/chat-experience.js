@@ -20,8 +20,13 @@
 //   not covered, that reply is on screen (for a moment) and the open
 //   conversation's thread is the one the reply belongs to. A reply drawn
 //   below it although it came first (under a follow-up it took in) has to
-//   have been on screen too, since the position covers it. One request at a
-//   time, never twice for the same reply. A refusal (404, 409) is about that
+//   have been on screen too, since the position covers it. While the newest
+//   reply is not drawn or not in sight, the newest finished cat reply drawn
+//   that is on screen is confirmed instead (newest in the engine's order, not
+//   where it is drawn; never one older than a reply already confirmed); the
+//   count left is then read again from the server
+//   and the conversation's dot is not cleared. One request at a time, never
+//   twice for the same reply. A refusal (404, 409) is about that
 //   one reply: a newer reply is still confirmed. A late answer for another
 //   conversation or thread changes nothing here.
 // - Memory (a cat's 记忆), read only throughout: 关于你, 你的偏好 and 事项
@@ -230,6 +235,58 @@
     for (const row of before) if (inSight(row)) viewed.add(doneKey(S.key, S.threadId, row.dataset.mid));
     return inSight(findRow(id)) && before.every((row) => viewed.has(doneKey(S.key, S.threadId, row.dataset.mid)) || done.has(doneKey(S.key, S.threadId, row.dataset.mid)));
   }
+  // The finished cat replies drawn in the history, by native message ID, in
+  // the engine's order (oldest first): what may be confirmed while the newest
+  // reply is not drawn or not in sight. A message drawn as several bubbles
+  // takes the place of its last, as findRow does (how it ended is drawn under
+  // that one). Not a reply still being written, an owner's message, another
+  // person's or a reply that was stopped (the server does not count it as a
+  // visible reply).
+  function visibleCatCandidates() {
+    const host = H.thread;
+    if (!host) return [];
+    const last = new Map();
+    for (const row of host.querySelectorAll(".msg.bot[data-mid]:not(.live):not(.optimistic):not(.peer-msg)")) {
+      last.delete(row.dataset.mid);
+      last.set(row.dataset.mid, row);
+    }
+    const stopped = (row) => {
+      const label = row.querySelector(".ck-ended-label");
+      return !!label && String(label.textContent || "").trim() === "已停止";
+    };
+    const ids = [...last].filter(([, row]) => !stopped(row)).map(([id]) => id);
+    return H.displacedBefore && ids.length > 1 ? engineOrder(ids) : ids;
+  }
+  // Drawn order (ids) back to the engine's: a reply drawn below others that
+  // came after it (H.displacedBefore names it for each of them) goes before
+  // them; every other pair keeps the order it is drawn in. So a reply that
+  // came first never counts as newer than one drawn above it.
+  function engineOrder(ids) {
+    const at = new Map(ids.map((id, i) => [id, i]));
+    const after = ids.map(() => new Set()), waits = ids.map(() => 0);
+    ids.forEach((id, i) => {
+      for (const prev of H.displacedBefore(id) || []) {
+        const p = at.get(prev);
+        if (p === undefined || p === i || after[p].has(i)) continue;
+        after[p].add(i);
+        waits[i]++;
+      }
+    });
+    // Each time, the first drawn of those with nothing left before them.
+    const ready = ids.map((_, i) => i).filter((i) => !waits[i]), out = [];
+    while (ready.length) {
+      const i = ready.shift();
+      out.push(i);
+      for (const j of after[i]) if (!--waits[j]) {
+        let k = 0;
+        while (k < ready.length && ready[k] < j) k++;
+        ready.splice(k, 0, j);
+      }
+    }
+    // Names that contradict each other: the rest as drawn.
+    const placed = new Set(out);
+    return [...out, ...ids.map((_, i) => i).filter((i) => !placed.has(i))].map((i) => ids[i]);
+  }
   function target() {
     if (!S.sel || H.peer()) return "";
     return X.readTarget(S.act, {
@@ -238,6 +295,7 @@
       threadId: S.threadId,
       done: (id) => done.has(doneKey(S.key, S.threadId, id)),
       seen: seenThrough,
+      candidates: visibleCatCandidates(),
     });
   }
   // Called whenever what is on screen may have changed. Waits a moment with
@@ -257,18 +315,26 @@
   async function confirm(id) {
     // Still true after the wait?
     if (target() !== id || R.inflight) return;
-    const gen = S.gen, threadId = S.threadId, sel = S.sel, key = doneKey(S.key, threadId, id);
+    const gen = S.gen, threadId = S.threadId, sel = S.sel, conv = S.key, key = doneKey(conv, threadId, id);
     // The answer counts here only while the same conversation shows the same thread.
     const current = () => gen === S.gen && threadId === S.threadId;
+    // An earlier reply was confirmed while the newest is still ahead: the
+    // server's count of what is left is read again.
+    let again = false;
     R.inflight = true;
     try {
       const reply = await H.api(scopeOf(sel) + "/read", { method: "POST", body: { expectedThreadId: threadId, messageId: id } });
       // Recorded under the reply's own conversation and thread only.
       done.add(key);
       const read = reply && typeof reply.readMessageId === "string" ? reply.readMessageId : "";
+      // The position the server holds may already be further on: that reply is confirmed too.
+      if (read && read !== id && reply.threadId === threadId) done.add(doneKey(conv, threadId, read));
       if (current() && reply && reply.threadId === threadId && read) {
-        if (S.act && read === S.act.latestMessageId) S.act = { ...S.act, unread: 0, unreadHasMore: false };
-        if (H.onRead) H.onRead(sel, threadId, read);
+        // Only the newest reply clears the count here and the conversation's dot (H.onRead).
+        if (S.act && read === S.act.latestMessageId) {
+          S.act = { ...S.act, unread: 0, unreadHasMore: false };
+          if (H.onRead) H.onRead(sel, threadId, read);
+        } else again = true;
       }
     } catch (e) {
       // 404 says this reply is not (or no longer) a visible reply of that
@@ -286,6 +352,7 @@
     }
     // Another conversation now: its own state was reset when it opened.
     if (gen !== S.gen) return;
+    if (again) { S.at = 0; loadActivity(); }
     paint();
     check();
   }

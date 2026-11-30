@@ -344,3 +344,64 @@ test('direct chat activity exposes F338 cache warmth when ready and idle, degrad
   assert.equal(degraded.readStatus, 'ready');
   assert.equal('warmth' in degraded, false);
 });
+
+test('folded cat single-emoji reactions are excluded from unread count and latestMessageId, while unfolded reactions and intermediate acks behave consistently', async t => {
+  const r = await setup(t);
+  const u = (id: string, timestamp: number, content: string, replyTo?: string): NativeMessage =>
+    ({ id, type: 'user', catId: null, timestamp, content, ...(replyTo ? { replyTo } : {}) });
+  // Ordinary reply r1 + folded cat reaction rx answering u1 + chained cat reaction rx2 answering user's reaction ux
+  r.native.messages.set(r.thread.id, [
+    u('u1', 1000, '帮我看看'),
+    r.reply('r1', 2000, '看好了。'),
+    u('ux', 2500, '👍', 'r1'),
+    { ...r.reply('rx', 3000, '🐾\n\n[Ada/gpt🐾]'), replyTo: 'u1' },
+    { ...r.reply('rx2', 3500, '🎉'), replyTo: 'ux' },
+  ]);
+  let view = await (await r.call('/bots/Ada/activity')).json();
+  assert.equal(view.unread, 1, 'folded cat emoji reactions do not count toward unread');
+  assert.equal(view.latestMessageId, 'r1');
+
+  // Advancing read cursor to r1 clears unread even though rx/rx2 came after r1
+  const ack = await r.call('/bots/Ada/read', 'POST', { expectedThreadId: r.thread.id, messageId: 'r1' });
+  assert.equal(ack.status, 200);
+  view = await (await r.call('/bots/Ada/activity')).json();
+  assert.equal(view.unread, 0);
+
+  // Unfolded single-emoji reply (replyTo target not on current page, or self-reply) stays counted as a visible reply
+  r.native.messages.set(r.thread.id, [
+    u('u2', 4000, '再看'),
+    r.reply('r2', 5000, '第二条'),
+    { ...r.reply('unfolded-missing', 6000, '🐾'), replyTo: 'earlier-page-id' },
+    { ...r.reply('unfolded-self', 7000, '👀'), replyTo: 'r2' },
+  ]);
+  // Acknowledge intermediate r2 (leaving unfolded-missing and unfolded-self unread)
+  const partialAck = await r.call('/bots/Ada/read', 'POST', { expectedThreadId: r.thread.id, messageId: 'r2' });
+  assert.equal(partialAck.status, 200);
+  view = await (await r.call('/bots/Ada/activity')).json();
+  assert.equal(view.unread, 2);
+  assert.equal(view.latestMessageId, 'unfolded-self');
+
+  // Whitespace-only assistant message is not drawn in direct or group transcript, so another cat's emoji reply to it stays unfolded and counted
+  const bob = await r.bridge.createBot({ name: 'Bob' });
+  r.native.messages.set(r.thread.id, [
+    r.reply('ws-direct', 7500, '   \n  '),
+    { id: 'bob-direct-emoji', type: 'assistant', catId: bob.id, timestamp: 7800, content: '🐾', replyTo: 'ws-direct' },
+  ]);
+  const directPage = await (await r.call('/bots/Ada/transcript?reactions=1')).json();
+  assert.deepEqual(directPage.messages.filter((m: any) => m.role === 'assistant').map((m: any) => m.id), ['bob-direct-emoji']);
+  const directAct = await (await r.call('/bots/Ada/activity')).json();
+  assert.equal(directAct.unread, 1);
+  assert.equal(directAct.latestMessageId, 'bob-direct-emoji');
+
+  const group = await r.bridge.newThread('Group', [r.cat.id, bob.id]);
+  r.store.state.groupThreadIds.push(group.id);
+  r.native.messages.set(group.id, [
+    r.reply('ws', 8000, '   \n  '),
+    { id: 'bob-emoji', type: 'assistant', catId: bob.id, timestamp: 9000, content: '🐾', replyTo: 'ws' },
+  ]);
+  const grpPage = await (await r.call(`/groups/${group.id}?reactions=1`)).json();
+  assert.deepEqual(grpPage.messages.map((m: any) => m.id), ['bob-emoji']);
+  const grpAct = await (await r.call(`/groups/${group.id}/activity`)).json();
+  assert.equal(grpAct.unread, 1);
+  assert.equal(grpAct.latestMessageId, 'bob-emoji');
+});

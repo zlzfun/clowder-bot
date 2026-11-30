@@ -1,6 +1,7 @@
 import { ApiError } from '../errors.js';
 import type { BotBridge, QueueView } from './bridge.js';
-import { approvalReceipt, messageDisplayText, messagePresentation } from './message-presentation.js';
+import { approvalReceipt, engineNote, messageDisplayText, messagePresentation, replyEnding, replyInProgress } from './message-presentation.js';
+import { PageReading, soleEmoji } from './reactions.js';
 import type { NativeCat, NativeMessage } from './types.js';
 import { clip, plainLine } from './text.js';
 import { blockLine, messageBlocks, requestLine } from './blocks.js';
@@ -42,6 +43,33 @@ export class Activity {
       && (!!messageDisplayText(message, threadId, cats.find(cat => cat.id === message.catId)?.name).trim() || this.bridge.workspaces.messageFiles(threadId, message).length > 0
         || (rich => rich.blocks.length > 0 || rich.hidden > 0)(messageBlocks(message))))
       .sort((a, b) => orderTime(a) - orderTime(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+  /** Messages folded onto an earlier row on this page as a single-emoji reaction (`PageReading.react`), excluded from unread reply counts. */
+  private foldedReactionIds(threadId: string, messages: NativeMessage[], cats: NativeCat[]): Set<string> {
+    const presentation = messagePresentation(messages);
+    const reading = new PageReading({ hasMore: false, reactions: true });
+    const folded = new Set<string>();
+    for (const message of messages) {
+      if (this.bridge.isInvitation(threadId, message)) continue;
+      if (message.type !== 'user' && message.type !== 'assistant') continue;
+      if (engineNote(message) !== undefined) continue;
+      if (presentation.get(message.id) !== 'message') continue;
+      if (message.type === 'assistant' && !message.catId) continue;
+      const catName = message.catId ? cats.find(cat => cat.id === message.catId)?.name : undefined;
+      const text = messageDisplayText(message, threadId, catName);
+      const inProgress = replyInProgress(message), ending = replyEnding(message);
+      const rich = message.type === 'user' ? { blocks: [], hidden: 0 } : messageBlocks(message);
+      const attachments = this.bridge.workspaces.messageFiles(threadId, message);
+      const emoji = !inProgress && !ending && !attachments.length && !rich.blocks.length && !rich.hidden ? soleEmoji(text) : undefined;
+      if (emoji && message.replyTo && reading.react(message, { id: message.id, seq: 0, reply_to_id: message.replyTo, emoji, time: '', mine: message.type === 'user' })) {
+        folded.add(message.id);
+        continue;
+      }
+      if (message.type === 'user' || text.trim() || attachments.length || inProgress || rich.blocks.length || rich.hidden) {
+        reading.drawn(message, {});
+      }
+    }
+    return folded;
   }
   unavailable(threadId: string): ActivityView {
     return { threadId, readStatus: 'unavailable', items: [], counts: { approval: 0, failure: 0, running: 0, queued: 0, task: 0 },
@@ -96,11 +124,13 @@ export class Activity {
           if (!Array.isArray(data.messages) || typeof data.hasMore !== 'boolean') throw new Error('messages unavailable');
           threadMessages = data.messages as NativeMessage[];
           const replies = this.visibleReplies(threadId, data.messages, names), cursor = this.bridge.store.state.readCursors[threadId];
-          const unread = replies.filter(message => after(message, cursor));
+          const folded = this.foldedReactionIds(threadId, data.messages, names);
+          const countable = replies.filter(message => !folded.has(message.id));
+          const unread = countable.filter(message => after(message, cursor));
           view.unread = unread.length;
           const oldest = data.messages[0] as NativeMessage|undefined;
           view.unreadHasMore = data.hasMore && (!cursor || !!oldest && after(oldest, cursor));
-          view.latestMessageId = replies.at(-1)?.id ?? null;
+          view.latestMessageId = countable.at(-1)?.id ?? null;
           // What the owner said counts too, except the opening invitation the app sent on their behalf.
           // A reply that took in something the owner said after it had begun is the later of the two, as the chat draws it
           // (bridge.laterInputs): the conversation's last line is then the cat's answer, not the owner's follow-up.

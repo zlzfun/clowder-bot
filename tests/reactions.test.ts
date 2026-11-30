@@ -314,13 +314,13 @@ test('what a reply took in while it was written: a reaction sent meanwhile is no
   assert.equal(plain.find(row => row.id === 'r1').follows, plain.find(row => row.id === 'x1').seq);
 });
 
-test("a cat's reaction is a reply the owner has to see: it counts as unread until its id is acknowledged, and a search finds it", async t => {
+test("a cat's folded reaction does not increment unread or latestMessageId, while last and search still see it", async t => {
   const r = await setup(t), cat = await r.bridge.createBot({ name: 'Ada' }), thread = await r.bridge.direct(cat);
   r.native.messages.set(thread.id, [owner('u1', '谢谢'), reply('r1', cat.id, '🐾', 'u1')]);
   const page = await (await r.call('/xbot-api/bots/Ada/transcript?reactions=1')).json() as { messages: any[] };
   const mark = page.messages[0].reactions[0];
   let activity = await (await r.call('/xbot-api/bots/Ada/activity')).json() as any;
-  assert.deepEqual([activity.unread, activity.latestMessageId, activity.last.text], [1, 'r1', '🐾']);
+  assert.deepEqual([activity.unread, activity.latestMessageId, activity.last.text], [0, null, '🐾']);
   const read = await r.call('/xbot-api/bots/Ada/read', 'POST', { expectedThreadId: thread.id, messageId: mark.id });
   assert.equal(read.status, 200);
   activity = await (await r.call('/xbot-api/bots/Ada/activity')).json() as any;
