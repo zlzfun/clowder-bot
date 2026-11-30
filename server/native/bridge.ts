@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { ApiError } from '../errors.js';
 import { ProductStore } from '../product-store.js';
 import type { NativeCat, NativeMessage, NativeThread, NativeTransport } from './types.js';
-import { defaultRuntime, faceOfTool, faceTool, faceTools, memberCliArgs, runtimeUnavailable, supportsRuntime, faceTemplates, type Face, type FaceTemplate } from './agents.js';
+import { defaultRuntime, faceOfTool, faceTool, faceTools, memberCliArgs, runtimeUnavailable, supportsRuntime, faceTemplates, validAccent, type Face, type FaceTemplate } from './agents.js';
 import { approvalReceipt, approvalReceiptText, continuationKind, engineNote, messageDisplayText, messagePresentation, replyEnding, replyInProgress, rosterRefusals, scheduledReminder } from './message-presentation.js';
 import { avatarBreed, catInstantiateSchema, CatTemplateStore, inferBotCatBreed, type CatConfig } from './cat-templates.js';
 import { clip } from './text.js';
@@ -60,9 +60,8 @@ const defaultRole = '随叫随到的伙伴：聊天、答疑、查资料、写�
 // A custom cat without words of the owner's own is a plain helper; said explicitly so native does not fill in a breed's stock portrait.
 const defaultPersonality = '亲切耐心，讲得清楚；做事利落，不绕弯子。';
 const defaultStrengths = '聊天答疑、查资料、写东西、整理文件';
-const hex = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value);
 /** Only a well-formed colour pair is passed on; the value ends up in a style. */
-const accent = (cat: NativeCat) => hex(cat.color?.primary) && hex(cat.color?.secondary) ? { primary: cat.color.primary, secondary: cat.color.secondary } : undefined;
+const accent = (cat: NativeCat) => validAccent(cat.color);
 
 /**
  * The engine refuses a message before admitting it when a cat it names cannot run (switched off, or
@@ -858,23 +857,27 @@ export class BotBridge {
     if (custom) {
       // A custom cat only borrows the looks: it thinks with the tool the owner picked, or the usual one.
       runtime = simple.agent ? runtimes.find(r => r.id === simple.agent) : usual;
-      if (!runtime) throw new ApiError(422, simple.agent ? '找不到选的这个 Agent，请重新选择。' : none);
+      if (!runtime) throw new ApiError(422, simple.agent && usual ? '找不到选的这个 Agent，请重新选择。' : none);
       // Said with the Agent's own name.
       if (runtimeUnavailable(runtime)) throw new ApiError(422, runtime.readiness?.status === 'login_required'
-        ? `${runtime.label} 还没有登录，登录后再试。` : `这台电脑上的 ${runtime.label} 现在用不了，换一个或稍后再试。`);
+        ? `${runtime.label} 还没有登录，登录后再试。`
+        : usual ? `这台电脑上的 ${runtime.label} 现在用不了，换一个或稍后再试。` : `这台电脑上的 ${runtime.label} 现在用不了。${none}`);
     } else {
       // Picking a face picks that cat, and which tool it thinks with is part of the cat: it is not chosen separately,
       // and without that tool on this computer the cat cannot be made as it is. No face picked: the cat of the tool
       // that was asked for, or of the one this computer would use anyway.
       const asked = simple.agent ? runtimes.find(r => r.id === simple.agent) : usual;
       const picked: Face | undefined = simple.face as Face | undefined ?? (asked && faceOfTool(asked));
-      if (!picked) throw new ApiError(422, simple.agent ? '找不到选的这个 Agent，请重新选择。' : none);
+      if (!picked) throw new ApiError(422, simple.agent && usual ? '找不到选的这个 Agent，请重新选择。' : none);
       const tool = faceTool(picked, runtimes);
       // 自定义 is only a way forward when some tool here can be used.
       if (!tool.runtime) throw new ApiError(422, tool.state === 'login' ? `${tool.reason}，登录后再试。`
         : `${tool.reason}，这只猫猫现在领不了。` + (usual ? `${tool.state === 'missing' ? '装好并登录后再试，或者' : '可以'}改用「自定义」。` : tool.state === 'missing' ? '装好并登录后再试。' : ''),
         undefined, 'face_unavailable');
-      if (simple.agent && simple.agent !== tool.runtime.id) throw new ApiError(422, `这只猫猫用 ${tool.label} 来思考，不能另选；想自己选，请用「自定义」。`, undefined, 'face_tool');
+      if (simple.agent && simple.agent !== tool.runtime.id) throw new ApiError(422,
+        usual ? `这只猫猫用 ${tool.label} 来思考，不能另选；想自己选，请用「自定义」。`
+          : `这只猫猫用 ${tool.label} 来思考，不能另选，而且这台电脑上还没有可以用的 Agent。`,
+        undefined, 'face_tool');
       runtime = tool.runtime;
     }
     const face = simple.face ?? faceOfTool(runtime) ?? 'ragdoll';

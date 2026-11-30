@@ -6,6 +6,10 @@ import { z } from 'zod';
 import { clip } from '../server/native/text.js';
 import { catFaces, faceTemplates, startSummary } from '../server/native/agents.js';
 import { catTemplates } from './native-fixture.js';
+// @ts-expect-error plain module without types
+import { contrast } from '../scripts/theme-lab/color.mjs';
+// @ts-expect-error plain module without types
+import { mixed } from '../scripts/theme-lab/palettes.mjs';
 
 // 开箱即用 (quick-create-rules.js, quick-create.js): the first-run stage, the
 // no-chat line and the quick 新建猫猫 / 新建群聊 dialogs. The page scripts run
@@ -35,7 +39,13 @@ class Txt {
 }
 class El {
   kids: Array<El | Txt> = []; parent: El | null = null; attrs = new Map<string, string>(); listeners = new Map<string, Array<(ev: Ev) => unknown>>();
-  style: Record<string, string> = {}; hidden = false; disabled = false; readOnly = false; checked = false; value = ''; type = '';
+  // Inline style: plain properties (visibility, the ghost's box) and custom properties set as a browser's do (the card's colour, item 71).
+  style: Record<string, Any> = {
+    setProperty(k: string, v: string) { this[k] = String(v); },
+    removeProperty(k: string) { const v = this[k] ?? ''; delete this[k]; return v; },
+    getPropertyValue(k: string) { return this[k] ?? ''; },
+  };
+  hidden = false; disabled = false; readOnly = false; checked = false; value = ''; type = '';
   placeholder = ''; maxLength = 0; autocomplete = ''; spellcheck = true; htmlFor = ''; selected = 0; private tab: number | null = null;
   [key: string]: Any;
   constructor(readonly doc: Doc, readonly tagName: string) {}
@@ -2292,11 +2302,13 @@ test('a cat that cannot come home as it is is told by the layout (item 45): set 
   assert.match(css, /\.qc-group\.later \.qc-face-name \{ font-size: var\(--x-fs-cap\);/);
   assert.match(css, /\.qc-face\.away \.qc-portrait::before \{ background: transparent; border: 1\.2px dashed var\(--x-faint\); \}/);
   assert.match(css, /\.qc-face\.away\[aria-checked="true"\] \.qc-portrait::before \{ background: transparent; border-color: var\(--x-text-2\); \}/, 'chosen, still empty and outlined');
-  // Side by side the sizes stay apart: 72 / 46 on the stage, 62 / 50 in the dialog.
+  // Side by side the sizes stay apart: 72 / 46 on the stage, 62 / 50 in the dialog; from seven that cannot come home
+  // on, eight to a row, smaller still (item 71: none left alone on a second row; see its own test).
   assert.match(wide, /\.qc-face \{ flex-basis: 72px;/);
   assert.match(wide, /\.qc-group\.later \.qc-face \{ flex-basis: 46px; \}/);
   assert.match(wide, /\.qc-card \.qc-face \{ flex-basis: 62px;/);
   assert.match(wide, /\.qc-card \.qc-group\.later \.qc-face \{ flex-basis: 50px;/);
+  assert.match(wide, /\.qc-group\.later:has\(> \.qc-face:nth-child\(7\)\) \.qc-face \{ flex-basis: calc\(\(100% - 7 \* 2px\) \/ 8\); padding-inline: 0; \}/);
   // Chosen, it sits on its card on the same empty, outlined cushion, and its Agent mark (which carries the state) is outlined.
   assert.match(css, /\.qc-about\.away \.qc-hero::before \{ background: transparent; border: 1\.5px dashed var\(--x-faint\); \}/);
   assert.match(css, /\.qc-agent\.away \{ background: transparent; border: 1px dashed var\(--x-faint\); \}/);
@@ -2305,7 +2317,8 @@ test('a cat that cannot come home as it is is told by the layout (item 45): set 
   assert.match(css, /\.qc-sr \{ position: absolute; width: 1px; height: 1px;[^}]*clip-path: inset\(50%\);/);
   assert.doesNotMatch(css, /\.qc-sr \{[^}]*display: none/);
   assert.doesNotMatch(css, /(^|\n)\s*\.qc-side(:has\([^)]*\))? \{[^}]*min-height/, 'no room kept inside the panel: the view seen first has no empty band');
-  assert.match(css, /\.qc-about\.described \.qc-trait \{ min-height: calc\(4 \* 21px \+ 2px\); \}/, 'the name holds still among the cats that can come home: two lines and two lines of words');
+  assert.match(wide, /\.qc-about\.described \.qc-trait \{ min-height: calc\(2 \* 21px \+ 2px\); \}/, 'room for a line of temperament and a line of what it is good at, no more (item 71: no empty line above the name)');
+  assert.doesNotMatch(css, /\.qc-trait \{[^}]*min-height: calc\(4 \* 21px/, 'no longer two lines of each');
   assert.match(css, /\.qc-flow \.primary\[aria-disabled="true"\],[^{]*\{\s*background: var\(--fill\); color: var\(--muted\);/, 'drawn as the original disabled .primary');
   assert.match(css, /\.qc-borrow \{[^}]*background: var\(--primary\); color: var\(--primary-text\);/, 'the way on is a button of its own');
   assert.match(still, /\.qc-face, \.qc-portrait, \.qc-portrait::before, \.qc-look, \.qc-pick, \.qc-hero::before/);
@@ -2947,4 +2960,238 @@ test('review r14: 重新检测 is answered by what the owner can see of the chos
   assert.equal(R.sameTool(kimi(START.ready), kimi(codexUnsure)), true);
   assert.equal(R.sameTool(kimi(START.ready), kimi(START.three)), false);
   assert.equal(R.sameTool(null, null), true);
+});
+
+// ---------------------------------------------------------------- item 71 (2026-11-30): the cat's own colour on its card, the layout's rough edges
+// The engine's eight template colours, as the repository records them for the preview's fixture (scripts/preview-fixture.ts,
+// read from the pinned engine's cat templates): what GET /xbot-api/start passes on as faces[].accent.
+const TEMPLATE_COLOURS: Record<string, { primary: string; secondary: string }> = (() => {
+  const block = /const templateColours[^=]*= \{([\s\S]*?)\};/.exec(read('scripts/preview-fixture.ts'));
+  assert.ok(block, 'scripts/preview-fixture.ts keeps the template colours');
+  return Object.fromEntries([...block![1]!.matchAll(/'?([a-z-]+)'?: \['(#[0-9A-Fa-f]{6})', '(#[0-9A-Fa-f]{6})'\]/g)].map(m => [m[1]!, { primary: m[2]!, secondary: m[3]! }]));
+})();
+// /start for a computer with these tools, the templates carrying those colours (`change` may spoil one).
+const coloured = (runtimes: Any[], change: (id: string) => Any = id => TEMPLATE_COLOURS[id]) =>
+  summary(runtimes, templates => templates.map((t: Any) => ({ ...t, color: change(t.id) })));
+// The colour the card wears: its two scoped properties while it is .tinted, else null; `props` is what is set at all.
+const cardOf = (root: El) => one(root, 'qc-about');
+const props = (root: El) => Object.fromEntries(Object.entries(cardOf(root).style).filter(([k]) => k.startsWith('--qc-cat-')));
+const tintOf = (root: El) => {
+  const card = cardOf(root);
+  if (!has(card, 'tinted')) { assert.deepEqual(props(root), {}, 'a plain card keeps no colour behind'); return null; }
+  return { primary: card.style.getPropertyValue('--qc-cat-primary'), secondary: card.style.getPropertyValue('--qc-cat-secondary') };
+};
+const lookTile = (root: El, label: string) => { const l = named(root, 'qc-look').find(n => n.getAttribute('aria-label') === label && shown(n)); assert.ok(l, 'no look ' + label); return l!; };
+const MODES = ['light', 'dark'] as const;
+
+test('item 71: a face\'s colour pair is kept only as two #rrggbb — read defensively from /start, offered with its face, null without one, never made up for the portraits offered without words', async () => {
+  const { R, doc } = page();
+  const presets = (vm.runInNewContext(read('client/public/cat-avatars.js') + ';window.ClowderAvatars.presets', { window: {}, document: doc }) as Any[]);
+  const C = TEMPLATE_COLOURS;
+  assert.deepEqual(Object.keys(C), catTemplates.map(([id]) => id), 'the eight faces, each with its pair');
+  // The helper: the pair as the server gives it (either case), nothing beside it.
+  assert.deepEqual(plain(R.accent({ accent: { primary: '#9B7EBD', secondary: '#e8dff5' } })), { primary: '#9B7EBD', secondary: '#e8dff5' });
+  assert.deepEqual(plain(R.accent({ accent: { primary: '#9B7EBD', secondary: '#E8DFF5', extra: 'url(x)' } })), { primary: '#9B7EBD', secondary: '#E8DFF5' }, 'only the pair');
+  // Anything else is no colour at all: it would end up in a style.
+  const spoilt: unknown[] = [undefined, null, 'x', 7, [], {}, { accent: null }, { accent: '#9B7EBD' }, { accent: ['#9B7EBD', '#E8DFF5'] },
+    { accent: { primary: '#9B7EBD' } }, { accent: { secondary: '#E8DFF5' } }, { accent: { primary: '#9B7EBD', secondary: '#fff' } },
+    { accent: { primary: 'red', secondary: '#E8DFF5' } }, { accent: { primary: '#9B7EBDD', secondary: '#E8DFF5' } }, { accent: { primary: '#9B7EBG', secondary: '#E8DFF5' } },
+    { accent: { primary: ' #9B7EBD', secondary: '#E8DFF5' } }, { accent: { primary: '#9B7EBD\n', secondary: '#E8DFF5' } }, { accent: { primary: '9B7EBD', secondary: '#E8DFF5' } },
+    { accent: { primary: 'red; background:url(x)', secondary: '#E8DFF5' } }, { accent: { primary: '#9B7EBD', secondary: 'var(--x-text)' } },
+    { accent: { primary: 0x9b7ebd, secondary: '#E8DFF5' } }, { accent: { primary: { toString: () => '#9B7EBD' }, secondary: '#E8DFF5' } }];
+  for (const face of spoilt) assert.equal(R.accent(face), null, String(JSON.stringify(face)));
+  // /start: a well-formed pair stays on its face; a spoilt or missing one leaves the face without `accent`.
+  const raw = { ...START.ready, faces: START.ready.faces.map((f: Any) => ({ ...f, accent: f.id === 'siamese' ? { primary: 'blue', secondary: '#D6E9F8' } : f.id === 'dsh' ? undefined : { ...C[f.id], note: 'x' } })) };
+  const s = R.start(raw);
+  const expected = catTemplates.map(([id]) => [id, id === 'siamese' || id === 'dsh' ? null : C[id]]);
+  assert.deepEqual(plain(s.faces.map((f: Any) => [f.id, f.accent ?? null])), expected);
+  assert.equal(s.faces.filter((f: Any) => 'accent' in f).length, 6, 'no empty accent is left on a face');
+  // offer: each face offered carries its pair or null, and reads defensively whatever it is handed.
+  assert.deepEqual(plain(R.offer(s.faces, presets).map((f: Any) => [f.id, f.accent])), expected);
+  assert.equal(R.offer([{ id: 'ragdoll', accent: { primary: 'red', secondary: '#fff' } }], presets)[0].accent, null);
+  assert.deepEqual(plain(R.offer([{ id: 'ragdoll', accent: C.ragdoll }], presets)[0].accent), C.ragdoll);
+  // No faces read, or a server older than faces[]: every portrait, without words and without colour.
+  for (const faces of [[], null, undefined, R.start(bare(START.ready)).faces]) assert.deepEqual(plain(R.offer(faces, presets).map((f: Any) => f.accent)), plain(presets.map(() => null)));
+  // The server passes each template's own pair on (startSummary) and drops one that is not two #rrggbb.
+  const real = R.start(await coloured(computer('configured', 'configured'), id => (id === 'bengal' ? { primary: 'orange', secondary: '#FAEBDB' } : C[id])));
+  assert.deepEqual(plain(real.faces.map((f: Any) => [f.id, f.accent ?? null])), catTemplates.map(([id]) => [id, id === 'bengal' ? null : C[id]]));
+  // The colour is only shown: no request carries it.
+  assert.deepEqual(plain(R.catBody({ name: '宪宪', face: 'ragdoll', rev: 'r1' })), { name: '宪宪', simple: { face: 'ragdoll', rev: 'r1' } });
+});
+
+test('item 71: the card wears the cat\'s own colour — the cat on it, or the face 自定义 takes its looks from — as two scoped properties and .tinted; with no pair, or a spoilt one, the card is plain; a cat that cannot come home is marked .away for its empty dashed cushion; first run and dialog', async () => {
+  const C = TEMPLATE_COLOURS;
+  // Claude Code, Codex and Kimi here: 布偶猫, 缅因猫 and 梵花猫 can come home; 梵花猫's pair is spoilt.
+  const start = await coloured(computer('configured', 'configured', 'configured'), id => (id === 'turkish-van' ? { primary: '#6B6F9E', secondary: 'lavender' } : C[id]));
+  const walk = (root: El) => {
+    assert.equal(chosen(root), '布偶猫');
+    assert.deepEqual(tintOf(root), C.ragdoll, 'the cat chosen for the owner, in its own colour');
+    face(root, '缅因猫').click();
+    assert.deepEqual(tintOf(root), C['maine-coon']);
+    // A spoilt pair: the card is plain, and nothing of the cat before is left on it.
+    face(root, '梵花猫').click();
+    assert.equal(tintOf(root), null);
+    // A cat that cannot come home as it is (暹罗猫, Gemini): marked .away, which keeps its cushion empty and dashed, without a glow (CSS).
+    face(root, '暹罗猫').click();
+    assert.equal(has(cardOf(root), 'away'), true);
+    // The card's 自定义 takes its looks — and with them its colour, as the server does for a custom cat.
+    button(one(root, 'qc-forward'), '自定义').click();
+    assert.equal(chosen(root), '自定义');
+    assert.equal(has(cardOf(root), 'away'), false);
+    assert.deepEqual(tintOf(root), C.siamese);
+    lookTile(root, '孟加拉猫').click();
+    assert.deepEqual(tintOf(root), C.bengal, 'other looks, their colour');
+    lookTile(root, '梵花猫').click();
+    assert.equal(tintOf(root), null, 'looks without a pair: plain');
+    // Back to a cat: its colour again; back to 自定义: the looks chosen, still plain.
+    face(root, '布偶猫').click();
+    assert.deepEqual(tintOf(root), C.ragdoll);
+    ownTile(root).click();
+    assert.equal(tintOf(root), null);
+  };
+  const p = page({ start });
+  walk(await p.stage());
+  const d = page({ start, cats: ['团子'] });
+  d.Q.openCat({ opener: d.opener });
+  await settle();
+  walk(one(d.layer()!, 'qc-card'));
+  // A server that sends no faces (older than faces[]): every portrait, and every card plain.
+  const old = await page({ start: bare(START.ready) }).stage();
+  assert.equal(tintOf(old), null);
+  ownTile(old).click();
+  assert.equal(tintOf(old), null);
+  // Nothing to choose (blocked): no card shown, no colour on it.
+  const blocked = await page({ start: await coloured(computer('login_required', 'not_installed')) }).stage();
+  assert.equal(shown(cardOf(blocked)), false);
+  assert.equal(tintOf(blocked), null);
+  // /start read again (重新检测): the card shows the server's latest pair along with the cat's state.
+  const q = page({ start: await coloured(computer('login_required', 'configured')) });
+  const stage = await q.stage();
+  face(stage, '缅因猫').click(); // Codex 未登录
+  assert.equal(has(cardOf(stage), 'away'), true);
+  q.s.start = await coloured(computer('configured', 'configured'), id => (id === 'maine-coon' ? { primary: '#2F6B4F', secondary: '#D4E6D3' } : C[id]));
+  button(one(stage, 'qc-uses-more'), '重新检测').click();
+  await settle();
+  assert.equal(has(cardOf(stage), 'away'), false);
+  assert.deepEqual(tintOf(stage), { primary: '#2F6B4F', secondary: '#D4E6D3' });
+});
+
+test('item 71: the cat\'s colour never costs a word its contrast — in all 11 配色, light and dark, with each of the engine\'s 8 template colours, the card\'s words keep 4.5:1 even on the glow at its strongest, and the washed cushion never fades into the panel; the colour stays on the portrait\'s box, off the words and off a cat that cannot come home', () => {
+  const css = read('client/public/quick-create.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const palettes: Any[] = JSON.parse(read('client/public/theme-lab/palettes.json'));
+  assert.equal(palettes.length, 11);
+  assert.equal(Object.keys(TEMPLATE_COLOURS).length, 8);
+  // Every rule that draws with the cat's colour (innermost rules, whatever block they sit in).
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(m => ({ selector: m[1]!.trim(), body: m[2]! }));
+  const uses = rules.filter(r => r.body.includes('--qc-cat-'));
+  const GLOW = '.qc-about.tinted:not(.away) .qc-hero', DARK = 'html[data-theme="dark"] ';
+  assert.deepEqual(uses.map(r => r.selector), [GLOW, GLOW + '::before', DARK + GLOW, DARK + GLOW + '::before'],
+    'only the portrait\'s box and its cushion, only while the card is tinted and the cat can come home');
+  for (const r of uses) {
+    assert.doesNotMatch(r.body, /(^|[;\s])color\s*:/, 'never the colour of a word');
+    assert.doesNotMatch(r.body, /transition|animation/, 'no motion of its own (the cushion\'s colour change is the existing transition, stilled when motion is reduced)');
+  }
+  assert.doesNotMatch(css, /--qc-cat-(primary|secondary)\s*:/, 'the stylesheet sets no colour of its own: without a pair there is none');
+  const still = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/.exec(css)![1]!;
+  assert.match(still, /\.qc-hero::before/);
+  // A cat that cannot come home: its cushion as before, empty and dashed.
+  assert.match(css, /\.qc-about\.away \.qc-hero::before \{ background: transparent; border: 1\.5px dashed var\(--x-faint\); \}/);
+  // The glow fades out inside the portrait's own box (closest side), which is its own column beside the words.
+  for (const sel of [GLOW, DARK + GLOW]) assert.match(uses.find(r => r.selector === sel)!.body, /^\s*background: radial-gradient\(closest-side,[\s\S]*transparent 100%\);\s*$/);
+  assert.match(css, /\.qc-hero \{ grid-area: hero; position: relative; width: 80px; height: 80px;/);
+  assert.match(css, /grid-template-areas: "hero who" "hero trait" "tail tail" "own own";/);
+  // How much of the colour each draws: the glow over transparent (so over the panel), the cushion into --x-fill-3.
+  const shares = (selector: string) => {
+    const body = uses.find(r => r.selector === selector)!.body;
+    const found = [...body.matchAll(/color-mix\(in srgb, var\(--qc-cat-primary\) (\d+(?:\.\d+)?)%, (transparent|var\((--x-[\w-]+)\))\)/g)].map(m => ({ share: Number(m[1]) / 100, over: m[3] ?? 'transparent' }));
+    assert.equal(found.length, (body.match(/color-mix\(/g) || []).length, `${selector}: every mix is read`);
+    return found;
+  };
+  const glow = { light: shares(GLOW), dark: shares(DARK + GLOW) }, cushion = { light: shares(GLOW + '::before'), dark: shares(DARK + GLOW + '::before') };
+  // The card sits on the panel's --x-fill-1.
+  assert.match(css, /\.qc-side \{[^}]*background: var\(--x-fill-1\);/);
+  let words = 0, cushions = 0;
+  for (const p of palettes) for (const mode of MODES) {
+    const t = p[mode].tokens, panel = t['--x-fill-1'];
+    for (const name of ['--x-text', '--x-text-2', '--x-muted', '--x-fill-1', '--x-fill-3']) assert.match(t[name], /^#[0-9a-f]{6}$/i, `${p.id} ${mode} ${name}`);
+    assert.ok(glow[mode].length >= 2 && glow[mode].every(g => g.over === 'transparent'));
+    assert.equal(cushion[mode].length, 1);
+    assert.equal(cushion[mode][0]!.over, '--x-fill-3');
+    const peak = Math.max(...glow[mode].map(g => g.share));
+    for (const [id, pair] of Object.entries(TEMPLATE_COLOURS)) {
+      // Even if a word sat where the glow is strongest (it does not), every kind of word on the card keeps 4.5:1.
+      const under = mixed(pair.primary, panel, peak);
+      for (const token of ['--x-text', '--x-text-2', '--x-muted']) {
+        const c = contrast(t[token], under);
+        assert.ok(c >= 4.5, `${p.id} ${mode} ${id}: ${token} over the glow at ${peak * 100}% is ${c.toFixed(2)}:1`);
+        words++;
+      }
+      // The washed cushion stands apart from the panel at least as much as the plain one does: the cat still sits on something.
+      const washed = mixed(pair.primary, t['--x-fill-3'], cushion[mode][0]!.share);
+      assert.ok(contrast(washed, panel) >= contrast(t['--x-fill-3'], panel), `${p.id} ${mode} ${id}: the washed cushion is no fainter than the plain one`);
+      cushions++;
+    }
+  }
+  assert.equal(words, 11 * 2 * 8 * 3);
+  assert.equal(cushions, 11 * 2 * 8);
+});
+
+test('item 71 (T-12): beside the panel, seven or eight cats that cannot come home share one row, none left alone on a second; the card keeps room for a line of each kind of words, so no empty line sits above the name; a phone keeps its six to a row and its pinned actions', async () => {
+  const css = read('client/public/quick-create.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const wide = /@container \(min-width: 640px\) \{([\s\S]*?)\n\}/.exec(css)![1]!;
+  const phone = /@media \(max-width: 560px\) \{([\s\S]*?)\n\}/.exec(css)![1]!;
+  const tokens = read('client/public/tokens.css');
+  const px = (name: string) => Number(new RegExp(`${name}:\\s*([\\d.]+)px`).exec(tokens)![1]);
+  // The column the cats have beside the panel: 300px on the stage, 326px in the dialog.
+  const stageColumn = Number(/\.qc-meet \{ display: grid; grid-template-columns: (\d+)px/.exec(wide)![1]);
+  const dialogColumn = Number(/\.qc-card \.qc-meet \{ grid-template-columns: (\d+)px/.exec(wide)![1]);
+  assert.deepEqual([stageColumn, dialogColumn], [300, 326]);
+  // Up to six, the tiles as before (46px, 50px), one row; a seventh would not fit beside them — hence the rule below.
+  const gap = px('--x-s1');
+  assert.ok(6 * 46 + 5 * gap <= stageColumn && 7 * 46 + 6 * gap > stageColumn);
+  assert.ok(6 * 50 + 5 * gap <= dialogColumn && 7 * 50 + 6 * gap > dialogColumn);
+  // Seven or more (a quantity query on the group's own tiles): eight to a row, closer, without side padding.
+  const g = Number(/\.qc-group\.later:has\(> \.qc-face:nth-child\(7\)\) \{ gap: (\d+)px; \}/.exec(wide)![1]);
+  assert.match(wide, new RegExp(`\\.qc-group\\.later:has\\(> \\.qc-face:nth-child\\(7\\)\\) \\.qc-face \\{ flex-basis: calc\\(\\(100% - 7 \\* ${g}px\\) / 8\\); padding-inline: 0; \\}`));
+  const stagePortrait = Number(/\n\s*\.qc-group\.later:has\(> \.qc-face:nth-child\(7\)\) \.qc-portrait \{ width: (\d+)px; height: \1px; \}/.exec(wide)![1]);
+  const dialogPortrait = Number(/\.qc-card \.qc-group\.later:has\(> \.qc-face:nth-child\(7\)\) \.qc-portrait \{ width: (\d+)px; height: \1px; \}/.exec(wide)![1]);
+  // The names under them (--x-fs-cap; a Han character is an em wide): the longest a cat comes with is 小狸花.
+  assert.match(css, /\.qc-group\.later \.qc-face-name \{ font-size: var\(--x-fs-cap\);/);
+  const longest = Math.max(...catTemplates.map(t => [...t[5]].length)) * px('--x-fs-cap');
+  for (const [column, portrait] of [[stageColumn, stagePortrait], [dialogColumn, dialogPortrait]] as const) {
+    const tile = (column - 7 * g) / 8;
+    assert.ok(8 * tile + 7 * g <= column, 'eight fit on one row');
+    assert.ok(9 * tile + 8 * g > column, 'sized for eight: a ninth starts a row of its own');
+    assert.ok(portrait <= tile && portrait < 38, `the ${portrait}px portrait fits its ${tile}px tile, smaller than a group of six's`);
+    assert.ok(longest <= tile, `the longest name (${longest}px) is never cut short in a ${tile}px tile`);
+  }
+  // Only beside the panel: a phone keeps six to a row at a size a finger can hit.
+  assert.equal((css.match(/:nth-child\(7\)/g) || []).length, (wide.match(/:nth-child\(7\)/g) || []).length);
+  assert.match(css, /\n\.qc-group\.later \.qc-face \{ flex-basis: calc\(\(100% - 5 \* var\(--x-s1\)\) \/ 6\);/);
+  // What the quantity query counts: the cats that cannot come home are the later group's own tiles. One that can (缅因猫,
+  // Codex unconfirmed): seven there. Agents here, but no face's own: eight, and 自定义 is the choice. Stage and dialog.
+  const later = (root: El) => named(root, 'qc-group').find(n => has(n, 'later'))!;
+  const seven = await page({ start: START.unknown }).stage();
+  assert.equal(later(seven).children.length, 7);
+  assert.ok(later(seven).children.every(n => has(n, 'qc-face') && has(n, 'away')));
+  const none = { ...START.ready, faces: START.ready.faces.map((f: Any) => ({ ...f, tool: { label: f.tool.label, state: 'missing', usable: false, reason: '这台电脑上还没有装 ' + f.tool.label } })) };
+  const eight = await page({ start: none }).stage();
+  assert.equal(chosen(eight), '自定义');
+  assert.equal(later(eight).children.length, 8);
+  const d = page({ start: none, cats: ['团子'] });
+  d.Q.openCat({ opener: d.opener });
+  await settle();
+  assert.equal(later(one(d.layer()!, 'qc-card')).children.length, 8);
+  // The words on the card: room for one line of temperament and one of what it is good at, in .qc-trait's own line height
+  // and gap — a longer one makes the card taller, which the dialog eases and the stage glides (toCat's smooth()).
+  const lineHeight = Number(/\.qc-trait \{[^}]*line-height: (\d+)px;/.exec(css)![1]);
+  const lineGap = Number(/\.qc-trait \{[^}]*gap: (\d+)px;/.exec(css)![1]);
+  const kept = /\.qc-about\.described \.qc-trait \{ min-height: calc\((\d+) \* (\d+)px \+ (\d+)px\); \}/.exec(wide)!.slice(1).map(Number);
+  assert.deepEqual(kept, [2, lineHeight, lineGap]);
+  assert.equal((css.match(/\.qc-trait \{[^}]*min-height/g) || []).length, 1, 'kept in one place only');
+  assert.match(read('client/public/quick-create.js'), /function toCat\(id\) \{[\s\S]*?smooth\(\(\) => \{/);
+  // A phone keeps no room for words, and the dialog's actions stay pinned to the card's foot (item 44, review 5).
+  assert.doesNotMatch(phone, /qc-trait|qc-group\.later/);
+  assert.match(phone, /\.qc-modal \.modal-card \{ padding: var\(--x-s7\); scroll-padding-bottom: 92px; \}/);
+  assert.match(phone, /\.qc-card \.modal-actions \{\s*position: sticky; bottom: calc\(-1 \* var\(--x-s7\)\);/);
 });

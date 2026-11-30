@@ -100,8 +100,10 @@
   // can still be made.
   // Each offered face keeps its `rev` (which version of the portrait the hint
   // shows), sent back with a creation from that face, the name its cat comes
-  // with (`nickname`) and the tool it thinks with (`tool`, see toolOf; null
-  // when the server did not say).
+  // with (`nickname`), the tool it thinks with (`tool`, see toolOf; null
+  // when the server did not say) and its own colour pair (`accent`, see
+  // accent; null when the server gave none, and for every portrait offered
+  // without words: no colour is made up for a face).
   function offer(faces, presets) {
     const own = new Map((presets || []).filter((p) => p && p.id).map((p) => [p.id, p]));
     const out = [], seen = new Set();
@@ -109,9 +111,19 @@
       const p = face && own.get(face.id);
       if (!p || seen.has(p.id)) continue;
       seen.add(p.id);
-      out.push({ id: p.id, label: p.label, rev: face.rev || "", hint: trait(face), nickname: face.nickname || p.nickname || "", tool: face.tool || null });
+      out.push({ id: p.id, label: p.label, rev: face.rev || "", hint: trait(face), nickname: face.nickname || p.nickname || "", tool: face.tool || null, accent: accent(face) });
     }
-    return out.length ? out : [...own.values()].map((p) => ({ id: p.id, label: p.label, rev: "", hint: null, nickname: p.nickname || "", tool: null }));
+    return out.length ? out : [...own.values()].map((p) => ({ id: p.id, label: p.label, rev: "", hint: null, nickname: p.nickname || "", tool: null, accent: null }));
+  }
+  // A face's own colour pair (faces[].accent, the engine template's colour,
+  // which a cat made from this face keeps as bots[].accent): only two
+  // #rrggbb as the server gives them, else null. The value goes into a style,
+  // so nothing else passes (item 71).
+  const HEX = /^#[0-9a-f]{6}$/i;
+  function accent(face) {
+    const a = face && typeof face === "object" ? face.accent : null;
+    return a && typeof a === "object" && typeof a.primary === "string" && typeof a.secondary === "string" && HEX.test(a.primary) && HEX.test(a.secondary)
+      ? { primary: a.primary, secondary: a.secondary } : null;
   }
 
   // ---- which tool a face's cat thinks with ----
@@ -272,16 +284,19 @@
       ? { id: raw.agent.id, label: trim(raw.agent.label) || raw.agent.id, confirmed: raw.agent.confirmed === true } : null;
     const ready = raw.ready === true && !!chosen;
     // faces[]: {id, rev, name?, nickname?, role?, personality?, strengths?,
-    // tool}; [] when the templates could not be read; null when the server
-    // sends no faces at all. When any face carries `tool`, the answer has
-    // that shape, and a face whose tool is missing or malformed is UNREAD;
-    // when none does, it is the older shape (no tool on any face).
+    // accent?, tool}; [] when the templates could not be read; null when the
+    // server sends no faces at all. When any face carries `tool`, the answer
+    // has that shape, and a face whose tool is missing or malformed is UNREAD;
+    // when none does, it is the older shape (no tool on any face). `accent`
+    // is kept only when it is a well-formed pair (accent).
     const toolShaped = Array.isArray(raw.faces) && raw.faces.some((f) => f && typeof f === "object" && "tool" in f);
     const faces = !Array.isArray(raw.faces) ? null : raw.faces
       .filter((f) => f && typeof f.id === "string" && f.id)
       .map((f) => {
         const face = { id: f.id };
         for (const k of ["rev", "name", "nickname", "role", "personality", "strengths"]) if (typeof f[k] === "string" && trim(f[k])) face[k] = trim(f[k]);
+        const colour = accent(f);
+        if (colour) face.accent = colour;
         const tool = faceTool(f.tool) || (toolShaped ? UNREAD : null);
         if (tool) face.tool = tool;
         return face;
@@ -445,7 +460,7 @@
 
   root.ClowderQuickCreateRules = Object.freeze({
     trim, nameProblem, groupNameProblem, groupName, freeName, suggestName, NAME_INPUT_MAX, ABOUT_INPUT_MAX, aboutProblem,
-    PERSONALITY_INPUT_MAX, personalityProblem, offer, usable, facesNeed, trait, clipLine, TRAIT_MAX, OWN_NOTE, NAME_PLACEHOLDER, ABOUT_ASK, PERSONALITY_ASK, FACE_CHANGED,
+    PERSONALITY_INPUT_MAX, personalityProblem, offer, accent, usable, facesNeed, trait, clipLine, TRAIT_MAX, OWN_NOTE, NAME_PLACEHOLDER, ABOUT_ASK, PERSONALITY_ASK, FACE_CHANGED,
     toolOf, faceUsable, firstUsable, uses, USES, UNREAD, why, tag, TAGS, toolHelp, loginHelp, BORROW, BORROW_SAID, forward, joinSaid, sameTool,
     OPTIONAL_SAID, GROUP_NAME_SAID,
     start, choices, choiceOf, loginCommand, sameStart, need, TOOL_LINE, unconfirmed,

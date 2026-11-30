@@ -169,6 +169,11 @@ export function faceTemplates(raw: unknown): FaceTemplate[] {
   });
 }
 
+/** Only a well-formed colour pair is passed on; the value ends up in a style. */
+const hex = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value);
+export const validAccent = (color: { primary?: unknown; secondary?: unknown } | undefined) =>
+  hex(color?.primary) && hex(color?.secondary) ? { primary: color.primary, secondary: color.secondary } : undefined;
+
 export async function startSummary(bridge: BotBridge, refresh = false) {
   // The templates only add what each face is like; a first screen must not fail because they could not be read.
   const [runtimes, cats, templates] = await Promise.all([bridge.runtimes(refresh), bridge.cats(), bridge.faceTemplates().catch(() => [])]);
@@ -180,9 +185,11 @@ export async function startSummary(bridge: BotBridge, refresh = false) {
     // Only what a cat can be made from: a template without its colour pair is refused at creation, so it is not offered.
     if (!template?.color) return [];
     const [name, nickname, role, personality, strengths] = [line(template.name, 40), line(template.nickname, 40), line(template.roleDescription, 120), line(template.personality, 120), line(template.teamStrengths, 80)];
+    const accent = validAccent(template.color);
     // Its tool here: which one, and whether a cat can be made from this face as it is (`usable`); `reason` says why not.
     const tool = faceTool(id, runtimes);
     return [{ id, rev: template.rev, ...(name ? { name } : {}), ...(nickname ? { nickname } : {}), ...(role ? { role } : {}), ...(personality ? { personality } : {}), ...(strengths ? { strengths } : {}),
+      ...(accent ? { accent } : {}),
       tool: { label: tool.label, state: tool.state, usable: !!tool.runtime, ...(tool.runtime ? { id: tool.runtime.id } : {}), ...(tool.reason ? { reason: tool.reason } : {}),
         ...(tool.loginCommand ? { loginCommand: tool.loginCommand } : {}) } }];
   });

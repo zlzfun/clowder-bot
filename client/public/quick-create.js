@@ -637,6 +637,7 @@
       about.classList.toggle("described", offered.some((f) => f.hint));
       about.classList.toggle("own", custom);
       about.classList.toggle("away", blocked);
+      paintTint(ready ? look : null);
       paintHero(look ? look.id : null);
       paintWho(face);
       paintTrait(face);
@@ -654,6 +655,24 @@
       if (hadFocus && !tail.contains(document.activeElement)) {
         const again = usesMore.querySelector(".qc-check");
         (again || (go.disabled || go.hidden || go.getAttribute("aria-disabled") === "true" ? borrow : go)).focus();
+      }
+    }
+    // The colour of the cat on the card, or of the face 自定义 takes its looks
+    // from (the server takes a custom cat's colour from that face too): the
+    // pair faces[].accent gives, as two scoped properties on the card (its
+    // glow and cushion are mixed from the primary, quick-create.css). None
+    // given, or not two #rrggbb: no properties, and the card is drawn in the
+    // theme's own tokens.
+    // A cat that cannot come home as it is keeps its empty dashed cushion (CSS).
+    function paintTint(look) {
+      const tint = R.accent(look);
+      about.classList.toggle("tinted", !!tint);
+      if (tint) {
+        about.style.setProperty("--qc-cat-primary", tint.primary);
+        about.style.setProperty("--qc-cat-secondary", tint.secondary);
+      } else {
+        about.style.removeProperty("--qc-cat-primary");
+        about.style.removeProperty("--qc-cat-secondary");
       }
     }
     // A new portrait steps onto the cushion (rise, 180 ms; still under reduced motion).

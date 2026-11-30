@@ -92,20 +92,29 @@ test('the first screen says what each face is like, from the engine’s own temp
   assert.deepEqual(faces.map((face: any) => face.id), ['ragdoll', 'maine-coon', 'siamese', 'turkish-van', 'dsh', 'dragon-li', 'bengal', 'golden-chinchilla']);
   const { rev, ...coon } = faces[1];
   assert.deepEqual(coon, { id: 'maine-coon', name: '缅因猫', nickname: '砚砚', role: '代码审查专家，擅长安全分析、测试覆盖和代码质量把控', personality: '严谨认真，注重细节，会直言不讳地指出问题', strengths: 'Review、找 bug、coding 落地',
+    accent: { primary: '#888888', secondary: '#eeeeee' },
     tool: { label: 'Codex', state: 'ready', usable: true, id: 'codex' } });
   assert.match(rev, /^[0-9a-f]{16}$/); assert.equal(new Set(faces.map((face: any) => face.rev)).size, 8, 'each portrait has its own');
   // A template the engine does not have is not offered; nor is one without its colour pair, which a creation would refuse. Long or multi-line text is one clipped line.
+  // An invalid colour value is omitted from faces[].accent just like bots[].accent.
   const request = r.native.request.bind(r.native);
   r.native.request = (async (path: string, options?: any) => path !== '/api/cat-templates' ? request(path, options)
-    : { templates: [{ id: 'ragdoll', name: '布偶猫', roleDescription: '第一行\n第二行' + '长'.repeat(200), color: { primary: '#888888', secondary: '#eeeeee' } }, { id: 'unknown-breed', name: '别的', roleDescription: 'x', color: {} }, { id: 'maine-coon', name: '缅因猫', roleDescription: '没有颜色', color: { primary: '#111111' } }], clientDefaults: {} }) as typeof r.native.request;
+    : { templates: [
+      { id: 'ragdoll', name: '布偶猫', roleDescription: '第一行\n第二行' + '长'.repeat(200), color: { primary: '#888888', secondary: '#eeeeee' } },
+      { id: 'turkish-van', name: '梵花猫', roleDescription: '样式注入', color: { primary: 'red; background:url(x)', secondary: '#eeeeee' } },
+      { id: 'unknown-breed', name: '别的', roleDescription: 'x', color: {} },
+      { id: 'maine-coon', name: '缅因猫', roleDescription: '没有颜色', color: { primary: '#111111' } },
+    ], clientDefaults: {} }) as typeof r.native.request;
   const some = (await (await r.call('/xbot-api/start')).json()).faces;
-  assert.deepEqual(some.map((face: any) => face.id), ['ragdoll']);
+  assert.deepEqual(some.map((face: any) => face.id), ['ragdoll', 'turkish-van']);
+  assert.deepEqual(some[0].accent, { primary: '#888888', secondary: '#eeeeee' });
+  assert.equal('accent' in some[1], false);
   assert.equal(some[0].role.length, 120); assert.ok(some[0].role.startsWith('第一行 第二行')); assert.equal('personality' in some[0], false);
   // Upstream serves its template file unchecked: an entry that is not an object, has no id or a field of the wrong type is left out or read without that field.
   r.native.request = (async (path: string, options?: any) => path !== '/api/cat-templates' ? request(path, options)
     : { templates: [null, 'junk', { name: 'no id' }, { id: 'maine-coon', name: '缅因猫', nickname: 9, roleDescription: '审查', personality: 7, teamStrengths: ['x'], color: { primary: '#111111', secondary: '#222222' } }] }) as typeof r.native.request;
   const odd = (await (await r.call('/xbot-api/start')).json()).faces;
-  assert.deepEqual(odd.map(({ rev, tool, ...face }: any) => face), [{ id: 'maine-coon', name: '缅因猫', role: '审查' }]);
+  assert.deepEqual(odd.map(({ rev, tool, ...face }: any) => face), [{ id: 'maine-coon', name: '缅因猫', role: '审查', accent: { primary: '#111111', secondary: '#222222' } }]);
   // …and a cat can still be made from it: the missing words are the plain helper's.
   const made = await r.call('/xbot-api/bots', 'POST', { name: '小审', simple: { face: 'maine-coon', rev: odd[0].rev }, idempotencyKey: randomUUID() });
   assert.equal(made.status, 201);
@@ -420,7 +429,19 @@ test('quick creation refuses what it cannot do truthfully', async t => {
   const [status, error] = await post({ name: '团子', simple: {}, idempotencyKey: key });
   assert.equal(status, 422); assert.match(error, /Claude Code 或 Codex/);
   assert.deepEqual(await post({ name: '团子', simple: { agent: 'codex' }, idempotencyKey: key }), [422, 'Codex 还没有登录，登录后再试。']);
-  assert.equal((await post({ name: '团子', simple: { agent: 'nope' }, idempotencyKey: key }))[0], 422);
+  // When zero usable Agents exist, no refusal suggests 自定义, 换一个, or 重新选择.
+  for (const simple of [
+    { custom: true },
+    { custom: true, agent: 'nope' },
+    { custom: true, agent: 'claude' },
+    { agent: 'nope' },
+    { face: 'ragdoll', agent: 'codex' },
+    { face: 'siamese' },
+  ]) {
+    const [code, msg] = await post({ name: '团子', simple, idempotencyKey: randomUUID() });
+    assert.equal(code, 422, JSON.stringify(simple));
+    assert.doesNotMatch(msg, /自定义|换一个|重新选择/, JSON.stringify({ simple, msg }));
+  }
   r.native.runtimes = [runtime('codex', 'openai', 'configured')];
   assert.equal((await post({ name: '团子', simple: {} }))[0], 400, 'a retry must be recognisable');
   assert.equal((await post({ name: '团子', simple: { face: 'tiger' }, idempotencyKey: key }))[0], 400);
