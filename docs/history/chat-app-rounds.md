@@ -351,6 +351,15 @@
 
 **核验与测试**：已完成并合入（`3d2b23cd`）：新增 `tests/p002-evaluation.test.ts` 对照未打补丁上游源码与 schema 逐条验证 P002 三条候选路径：（1）F129 Pack 单条限 500 字符、AC-A8 禁止任意编排指令、`U-07` 单包已被 `clowder-bot-chat` 占用且热续轮不重注 `staticIdentity`；（2）`shared-rules.local.md` 位于构建目录 `.runtime/` 治理段内且无 `CAT_CAFE_BOT_BACKGROUND_DELEGATION=1` 开关，违反 `AGENTS.md` 禁止在生成构建目录注入策略提示词的边界；（3）F237 自定义算子钩子仍在 `Future Work`。据此维持 P002 与同开关的 P003 及 P004 显式跟踪，补齐五补丁完整开关名与差异台账，并逐一订正 `README.md`、`xbot-api.md`、`chat-experience-api.md`、`chat-live-api.md`、`schedules-api.md`、`cat-templates-*.md`、`workspace-ui.md`、`workspaces.md`、`default-files.md`、`frontend-agent-ui.md`、`upstream-maintenance.md`、`operations.md`、`backend-reference.md` 中的全部陈旧记述。经过 Codex（`gpt-6-astra`，xhigh）只读检视，4 条问题全部修正。
 
+<a id="round-35"></a>
+### 第 35 轮 · 新建猫猫随猫上色与版式打磨（2026-11-30）
+
+**内容**：推进并完成待办 `T-11` 与 `T-12` 的实现部分。让「新建」流程中的猫卡片随所选猫脸（含自定义借用的长相）呈现柔和强调色，修正本机无任何可用 Agent 时的拒绝措辞，并消除桌面端名字上方多空一行与 7–8 只不可领折行的版式毛边。
+
+**后端（适配层）**：已完成并合入（`95e3f958`）：`startSummary()` 在 `GET /xbot-api/start` 的 `faces[]` 中透出经 `#RRGGBB` 校验的模板颜色对 `accent: { primary, secondary }`；`resolveSimple()` 在本机无可用 Agent（`!usual`）时不再提示此刻无法使用的「自定义」「换一个」或「重新选择」。详见 [接口范围](../xbot-api.md)。
+
+**前端**：已完成并合入（第 71 项，`95e3f958`）：由本机 Claude Code（`claude-opus-5-5`，xhigh）实现。`quick-create*` 为可领养猫与「自定义」长相卡片叠加柔和头像光晕与掺色坐垫（保持不可领猫的虚线空垫子不变，并通过 11 套配色 × 亮暗 × 8 个模板色的 4.5:1 对比度校验）；左右并排布局下不可领猫达 7–8 只时自动单行排下，同时将性格与擅长预留高度收敛为各一行以消除名字框上方的多余空白。经过 Codex（`gpt-6-astra`，xhigh）只读检视零问题。全量相关测试通过。
+
 ## 部署记录
 
 部署的做法在 [验证环境与部署](../operations.md)。第 17、18 轮的部署、2026-11-26 日常实例换引擎和 2026-11-27 部署「同一时间只有一只猫」只写在上面各轮自己的记录里，换引擎的经过另见 [上游维护记录](upstream-records.md)。
