@@ -57,10 +57,13 @@ test('the showcase stages one cat per template, and each chat shows what it is t
   assert.deepEqual(bots.map((bot: any) => [bot.templateId, bot.name]), catTemplates.map(template => [template[0], template[5]]));
   const state = await get('/api/state'), client = (name: string) => state.cats.find((cat: any) => cat.name === name).clientId;
   assert.deepEqual(['宪宪', '砚砚', '烁烁', '墨墨', '鲸鲸', '小狸花', '斑斑', '金哥'].map(client), ['anthropic', 'openai', 'google', 'kimi', 'acp', 'opencode', 'antigravity', 'opencode']);
-  // On the showcase's computer the three tools the app can connect are there; a new cat can be made from those three faces, as it is, and from no other.
+  // On the showcase's computer the four tools the app can connect are there (OpenCode as the engine reports it on its
+  // first-run client check); a new cat can be made from those five faces, as it is, and from no other.
   const faces = (await get('/xbot-api/start')).faces;
   assert.deepEqual(faces.map((face: any) => [face.nickname, face.tool.label, face.tool.usable]), [['宪宪', 'Claude Code', true], ['砚砚', 'Codex', true], ['烁烁', 'AGY Native', false],
-    ['墨墨', 'Kimi', true], ['鲸鲸', 'DSH', false], ['小狸花', 'OpenCode', false], ['斑斑', 'Antigravity', false], ['金哥', 'OpenCode', false]]);
+    ['墨墨', 'Kimi', true], ['鲸鲸', 'DSH', false], ['小狸花', 'OpenCode', true], ['斑斑', 'Antigravity', false], ['金哥', 'OpenCode', true]]);
+  // 小狸花 and 金哥 were made the way an owner makes a cat, so they are bound to this computer's OpenCode.
+  assert.deepEqual([(await get(`${chat('小狸花')}`)).agent.id, (await get(`${chat('金哥')}`)).agent.id], ['opencode', 'opencode']);
   // A cat the engine made on a tool the app cannot connect is shown as kept as it is, not as one of this computer's tools.
   assert.deepEqual([(await get(`${chat('烁烁')}`)).agent.id, (await get(`${chat('宪宪')}`)).agent.id], [null, 'claude']);
   assert.ok(bots.every((bot: any) => bot.avatar_seed === `cat:${bot.templateId}` && /^#[0-9A-F]{6}$/i.test(bot.accent?.primary)));
@@ -71,9 +74,11 @@ test('the showcase stages one cat per template, and each chat shows what it is t
   assert.deepEqual(groups.map((group: any) => [group.name, group.members.length]), [['产品评审', 3], ['读书会', 4]]);
   const [review, club] = groups.map((group: any) => `/xbot-api/groups/${group.id}`);
 
-  // The contact list: two requests waiting, unread only where the scene left something unread.
+  // The contact list: three things waiting on the owner (砚砚's question, 鲸鲸's reminder, 小狸花's preference), unread only
+  // where the scene left something unread.
   const status = await get('/xbot-api/bots/status'), row = (name: string) => status.bots.find((bot: any) => bot.bot === name);
-  assert.deepEqual(status.bots.filter((bot: any) => bot.state === 'awaiting').map((bot: any) => bot.bot), ['鲸鲸', '小狸花']);
+  assert.deepEqual(status.bots.filter((bot: any) => bot.state === 'awaiting').map((bot: any) => bot.bot), ['砚砚', '鲸鲸', '小狸花']);
+  assert.equal(row('砚砚').activity.last.text, '有件事要问你：测试在哪个环境跑？');
   assert.deepEqual(status.bots.map((bot: any) => bot.unread), [0, 0, 0, 0, 2, 0, 0, 0]);
   assert.deepEqual(status.groups.map((group: any) => group.activity.unread), [3, 0]);
   assert.equal(row('鲸鲸').activity.last.text, `想设一个定时：写周报 · 每周五 17:00（${zone}）`);
@@ -87,7 +92,14 @@ test('the showcase stages one cat per template, and each chat shows what it is t
 
   // Each chat's own ability, as the adapter projects it.
   assert.ok((await rows('宪宪')).some((message: any) => message.ended?.how === 'stopped'));
-  assert.deepEqual(kinds(await rows('砚砚')), ['card', 'checklist', 'diff', 'checklist']);
+  // …and its question card at the end: the adapter draws it from the engine's runtime interaction, answered in place.
+  const maine = await rows('砚砚');
+  assert.deepEqual(kinds(maine), ['card', 'checklist', 'diff', 'checklist', 'card']);
+  const asking = maine.at(-1).blocks.at(-1);
+  assert.equal(asking.approval?.id?.startsWith('showcase-env-'), true);
+  const { approvals: questions } = await get(`${chat('砚砚')}/approvals`);
+  assert.deepEqual(questions.map((card: any) => [card.kind, card.body, card.runtime?.questions?.[0]?.options?.map((option: any) => option.label)]),
+    [['question', '测试在哪个环境跑？', ['测试', '预发']]]);
   const siamese = await rows('烁烁');
   assert.deepEqual(siamese.flatMap((message: any) => (message.blocks ?? []).map((block: any) => [block.mode, block.answered])), [['single', true], ['multiple', false]]);
   assert.deepEqual(siamese.flatMap((message: any) => message.attachments.map((file: any) => [file.name, file.mime, file.availability])), [['首页配色稿.png', 'image/png', 'available']]);
@@ -132,10 +144,19 @@ test('the showcase stages one cat per template, and each chat shows what it is t
   const mixedFaces = (await get('/xbot-api/start')).faces;
   assert.deepEqual(mixedFaces.map((face: any) => [face.nickname, face.tool.state]), [
     ['宪宪', 'ready'], ['砚砚', 'login'], ['烁烁', 'unsupported'], ['墨墨', 'missing'],
-    ['鲸鲸', 'unsupported'], ['小狸花', 'unsupported'], ['斑斑', 'unsupported'], ['金哥', 'unsupported'],
+    // OpenCode is reported by the engine's first-run client check, which the switch leaves alone: it stays installed.
+    ['鲸鲸', 'unsupported'], ['小狸花', 'ready'], ['斑斑', 'unsupported'], ['金哥', 'ready'],
   ]);
   assert.equal(mixedFaces[1].tool.loginCommand, 'codex login');
   assert.equal((await post('/__preview', { agents: 'showcase' })).status, 200);
+  // 砚砚's question is answered in its card, and the waiting turn goes on: a reply follows that names the owner's choice.
+  const answered = await post(`${chat('砚砚')}/approvals/${encodeURIComponent(questions[0].id)}`,
+    { decision: 'approve', expectedThreadId: (await get(`${chat('砚砚')}/transcript`)).thread_id, response: { kind: 'answers', answers: { env: ['预发'] } } });
+  assert.equal(answered.status, 200);
+  assert.equal((await answered.json()).settled, true);
+  const carried = await until('砚砚 carries on', () => rows('砚砚'), (list: any[]) => /预发环境跑完了/.test(list.at(-1)?.content ?? ''));
+  assert.equal(carried.at(-1).blocks?.[0]?.title, '测试结果');
+  assert.deepEqual((await get(`${chat('砚砚')}/approvals`)).approvals, []);
   const bengal = await rows('斑斑');
   assert.deepEqual(bengal.filter((message: any) => message.ended).map((message: any) => [message.ended.how, message.ended.reason]), [['failed', 'timeout'], ['interrupted', 'process_restart']]);
   assert.equal(bengal.at(-1).blocks_hidden, 1);

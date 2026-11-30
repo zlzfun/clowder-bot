@@ -69,7 +69,8 @@ const agentSets: Record<string, NativeRuntime[]> = (() => {
   return { ready: set('configured', 'configured'), unknown: set('unknown', 'not_installed'), login: set('login_required', 'not_installed'), none: set('not_installed', 'not_installed'),
     // All four face states at once (ready + login + missing + unsupported): Claude Code ready, Codex needs login, Kimi missing, plus the engine's unadapted list.
     mixed: [...set('login_required', 'configured', 'not_installed'), ...others(['dsh', 'agy-native'])],
-    // The showcase's computer: the three tools the app can connect, all logged in, and the engine's list of the rest.
+    // The showcase's computer: Claude Code, Codex and Kimi, all logged in, and the engine's list of the rest. OpenCode, the fourth
+    // tool the app can connect, is not in this list: the engine reports it through its first-run client check (see `showcase` below).
     showcase: [...set('configured', 'configured', 'configured'), ...others(['dsh', 'agy-native'])] };
 })();
 function resolveAgents(spec: unknown, current: NativeRuntime[]): { runtimes: NativeRuntime[]; label: string } | null {
@@ -123,6 +124,8 @@ export class PreviewNative extends NativeFixture {
   appendable = true;
   /** A staged scene's own reply for a chat (scripts/showcase-scene.ts); undefined keeps the typed-word replies below. */
   scene?: (threadId: string, cat: NativeCat, text: string) => Script | undefined;
+  /** What a staged scene does once the owner has answered one of its cats' questions (a runtime interaction, F306): the cat carries on. */
+  answered?: (interactionId: string, interaction: Record<string, any>, response: Record<string, any> | undefined) => void;
   constructor() { super(); this.runtimes = agentSets.ready!; }
   /** The engine's colour pair for a template. */
   colour(id: string) { return { primary: templateColours[id]?.[0] ?? '#888888', secondary: templateColours[id]?.[1] ?? '#eeeeee' }; }
@@ -177,6 +180,13 @@ export class PreviewNative extends NativeFixture {
     if (parts[2] === 'threads' && parts[3] && parts.length === 4 && method === 'DELETE') {
       if ([...this.turns.values()].some(turn => turn.threadId === parts[3])) throw new ApiError(409, '猫猫正在工作中');
       return done(await super.request(path, options));
+    }
+    // A cat's question answered or turned down: the engine settles it as the test double does; on an answer the waiting turn goes on.
+    if (parts[2] === 'runtime-interactions' && parts[3] && ['respond', 'reject'].includes(parts[4] ?? '') && method === 'POST') {
+      const result = await super.request<{ interaction?: Record<string, any> }>(path, options);
+      const settled = result?.interaction;
+      if (settled?.status === 'answered' && this.answered) setTimeout(() => this.answered!(parts[3]!, settled, body?.response), 600 * this.speed);
+      return done(result);
     }
     if (url.pathname === '/api/approval-hub/pending') return done({ items: this.hub.filter(item => item.resolution === 'open'),
       manifest: [{ id: 'F221', decisionEndpointBase: '/api/taste-proposals' }, { id: 'F139', decisionEndpointBase: '/api/schedule-proposals' }, { id: 'F231', decisionEndpointBase: '/api/profile-updates' }] });
@@ -485,7 +495,11 @@ const realIcons = macAppIcons(); let showIcons = true;
 const appIcons: AppIcons = { wechatMark: async () => showIcons ? realIcons.wechatMark() : undefined, wechat: async () => showIcons ? realIcons.wechat() : undefined };
 const runtime = createApp({ native, workspace, dataFile: join(dir, 'presentation.json'), staticDir: join(dir, 'no-static'),
   allowedOrigins: [`http://127.0.0.1:${port}`, `http://localhost:${port}`], computer, appIcons });
-if (showcase) native.runtimes = agentSets.showcase!;
+if (showcase) {
+  native.runtimes = agentSets.showcase!;
+  // OpenCode, as the pinned engine reports it (GET /api/first-run/available-clients): installed and signed in.
+  native.availableClients = [{ client: 'opencode', label: 'OpenCode', cli: 'opencode', installed: true, authenticated: true }];
+}
 // The line under 你 names the device; here it says what this is instead of the machine's own name.
 runtime.store.state.deviceName = showcase ? '示例环境' : '预览环境';
 // Seeded cats come from the same quick creation the first screen uses: 团子 is 布偶猫's cat and answers the way
