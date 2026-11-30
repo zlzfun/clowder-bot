@@ -4,12 +4,26 @@
 // [attr="v"], descendant and > combinators, comma lists; pseudo-classes always match). Layout is not
 // modelled: tests that need positions give elements their own
 // getBoundingClientRect.
+//
+// Like a real node, a node here never shows its links (doc, parent, kids,
+// listeners) as its own enumerable properties, so util.inspect and node:assert
+// — which ignores [inspect.custom] when it builds a failure's message and diff —
+// never expand the document, its VM closures and their cycles into a message of
+// hundreds of thousands of lines. [inspect.custom] keeps console output to one
+// line per node; _seq tells two nodes apart in either.
+import { inspect } from 'node:util';
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 
+let nodeSeq = 0;
+const hide = (o: Any, ...keys: string[]) => { for (const k of keys) Object.defineProperty(o, k, { value: o[k], writable: true, enumerable: false, configurable: true }); };
+
 export class Base {
   parent: El | null = null;
-  constructor(readonly doc: Doc) {}
+  readonly _seq = ++nodeSeq;
+  constructor(readonly doc: Doc) { hide(this, 'doc', 'parent'); }
+  [inspect.custom](): string { return `<Node@${this._seq}>`; }
   get parentElement() { return this.parent; }
   get parentNode() { return this.parent; }
   get isConnected(): boolean { for (let n: Base | null = this; n; n = n.parent) if (n === this.doc.root) return true; return false; }
@@ -31,6 +45,7 @@ export class TextNode extends Base {
   override get textContent() { return this.data; }
   override set textContent(v: string) { this.data = String(v); }
   override get html() { return this.data.replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+  override [inspect.custom](): string { return `#text(${JSON.stringify(this.data.slice(0, 40))})@${this._seq}`; }
 }
 export class El extends Base {
   nodeType = 1;
@@ -39,7 +54,16 @@ export class El extends Base {
   style: Record<string, string> = {};
   moves = 0;
   [key: string]: Any;
-  constructor(doc: Doc, tag: string) { super(doc); this.tagName = tag.toUpperCase(); }
+  constructor(doc: Doc, tag: string) { super(doc); this.tagName = tag.toUpperCase(); hide(this, 'kids', 'listeners'); }
+  // One line: tag, #id, .classes, a value and the text, both cut to 24 characters.
+  override [inspect.custom](): string {
+    const id = this.id ? '#' + this.id : '';
+    const cls = this.className.split(/\s+/).filter(Boolean).map(c => '.' + c).join('');
+    const val = typeof this.value === 'string' ? ` value=${JSON.stringify(this.value.slice(0, 24))}` : '';
+    const t = this.textContent;
+    const txt = t ? ` ${JSON.stringify(t.slice(0, 24))}` : '';
+    return `<${this.tagName.toLowerCase()}${id}${cls}${val}${txt} @${this._seq}>`;
+  }
   get id() { return this.attrs.get('id') ?? ''; }
   set id(v: string) { this.attrs.set('id', String(v)); }
   get type() { return this.attrs.get('type') ?? ''; }
@@ -180,6 +204,7 @@ export class Doc {
   listeners = new Map<string, Array<(ev: Any) => void>>();
   constructor() { this.root = new El(this, 'html'); this.body = new El(this, 'body'); this.root.append(this.body); }
   get activeElement() { return this.active ?? this.body; }
+  [inspect.custom](): string { return `<Doc active=${this.activeElement[inspect.custom]()}>`; }
   createElement(tag: string) { return new El(this, tag); }
   createElementNS(_ns: string, tag: string) { return new El(this, tag); }
   createTextNode(t: string) { return new TextNode(this, t); }

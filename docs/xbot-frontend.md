@@ -88,6 +88,7 @@ Clowder Bot 的前端复用 XBot 的静态页面与浏览器脚本，保留其�
 | 67 | 2026-11-28 | 应用：微信状态接入原生 `plugin_operation_changed` SSE，弹窗开着时自动重读 | 应用 |
 | 70 | 2026-11-30 | 主人自己的头像：设置 → 通用 里上传、更换、恢复默认，侧栏跟着换 | 头像 / 设置 / 侧栏 |
 | 74 | 2026-11-30 | 实时回复与配色的小毛边：几只猫同时写时顶栏说是谁，删掉的猫写着时署名不露，挪位置的回复不重来；样页「在应用里试」里猫名的颜色跟着换，配色在标签页之间同步 | 聊天（顶栏、实时回复）/ 配色 |
+| 77 | 2026-11-30 | 猫怎么称呼你：设置 → 通用 的头像下面写一个称呼，猫照着叫，「我」的菜单和问候语跟着换 | 设置 / 侧栏 |
 
 1. `index.html` 在字符集元数据之后增加 `<meta name="application-name" content="clowder-bot">`。原始 DOM 结构、布局、样式引用及 classic script 顺序保留。
 2. `app.js`、`account.js`、`apps.js`、`devices.js`、`image-gen.js`、`pairing.js`、`persona-cards.js`、`providers.js`、`remotechat.js`、`skills.js`、`sw.js`、`web-search.js` 中所有 `/api/` 路径前缀改为 `/xbot-api/`，与本项目原有 API 分离。本轮原生接入的进一步差异见第 7 项。
@@ -1489,6 +1490,26 @@ Clowder Bot 的前端复用 XBot 的静态页面与浏览器脚本，保留其�
    - 结果（Node 24，Codex 第一轮 P2 修正后重跑）：`./node_modules/.bin/tsc --noEmit` 通过；`node scripts/verify-xbot-frontend.mjs` 通过（78 个上游文件、81 个扩展、93 个页面资源；manifest 只更新了这六个扩展的摘要、说明和署名）；`node --import ./node_modules/tsx/dist/loader.mjs --test tests/chat-live.test.ts tests/chat-presence.test.ts tests/colors.test.ts tests/theme-lab.test.ts tests/chat-follow-ups.test.ts tests/vocabulary.test.ts` 108 项全过；另跑了加载这些文件的 `chat-cards`、`chat-list`、`chat-history`、`chat-locate`、`chat-experience-ui`、`chat-panel`、`computer`、`live`、`owner-avatar-ui`、`chat-reactions`、`reply-text`、`time-dividers`、`tour` 共 296 项，都通过。
    - 没有看的：没有起预览，没有在浏览器里看（`moveBefore`、真的 `storage` 事件、样页的应用窗口都只在测试里）；Safari、Firefox；读屏实测；没有跑整个 `npm test` 和 `vite build`。
    - 已知局限：没有 `moveBefore` 的浏览器里，挪位置的回复仍不会重新升起，但光标和打字的爪子会从头开始。`<head>` 里样式表 `<link>` 的属性变了（`media`、`disabled`）不会让颜色重读。名字只在这一页记着：页面在猫被删之后才打开（或重新载入），那条还在写的回复就没有名字可认，写着的时候署名仍会露出来。
+77. 2026-11-30 猫怎么称呼你：在 设置 → 通用 的头像下面写一个称呼，猫照着叫，侧栏「我」的菜单和问候语跟着换（待办 D-09）。接第 70 项（同一张卡片，第 70 项其余照旧）。接口以 [XBot 兼容层](xbot-api.md) 为准（服务端在同一分支：`server/xbot/core.ts`，路由测试 `tests/owner-nickname.test.ts`）：`GET /xbot-api/session` 多了 `owner_nickname`（没设时 `""`）和按它算的 `owner_name`（没设时「你」）；`GET /xbot-api/owner/nickname` 回 `{nickname}`，读不到原生设置时 502；`PUT` 收 `{nickname: string | null}`，回 `{nickname, owner_name}`，换行、控制字符或去掉首尾空白后超过 64 个字时 400「称呼最多 64 个字，且不能换行」，读不到原生设置时 502「没能读到当前设置，这次没有保存」，写了核对不上时 502「没能确认称呼是否已保存，请刷新后查看」（恢复默认时是「没能确认称呼是否已恢复默认，请刷新后查看」）。两道门：称呼是引擎自己的设置（原生 `GET /api/config` 与 `PATCH /api/config/co-creator` 的 `coCreator.nickname`，上游预填的「大当家」不是用的人自己设的就当没设），适配层写回时保留原有字段、核对返回的快照，Bot 不另存；用的人写一个称呼按「保存」就行。只改了第 70 项的扩展 `owner-avatar.js`、`sidebar.css` 和 `app.js`；`index.html` 没动，没有新样式表，没有新颜色、字体或动效。屏幕上新的字：「猫怎么称呼你」、空着时的「默认」、「保存」「正在保存…」、读不到时的「重试」「正在重试…」和下面说的几句。
+   - **设置 → 通用 的称呼**：头像卡片的第二行，左边是名字「猫怎么称呼你」（`<label>`，读屏把这一行念成它，`role="group"`），右端是输入框（最多 64 个字，空着显示「默认」）、「保存」和「恢复默认」（只在存着自己的称呼时有）。按钮是设置里原有的 `.setpage .btn`；输入框高 32px，底色同主题那个下拉框（`--x-fill-2`，悬停 `--x-fill-3`，同样的焦点框）。一行放不下时输入框和按钮折到下一行，600px 以下总是折、输入框占满。
+   - **什么时候读**：每次设置打开到通用、或在设置里切到通用时读一次（`openSettings` 里和已删除的群聊同一处；手机上设置的首页列表不读），上一次还没回来时不再发，保存还在路上时也不读；保存之前发出的读取回来时丢掉，不盖掉保存的回答。读到的称呼同时是输入框、「我」的菜单和问候语的（`nicknameChanged` → `state.ownerNickname`、`state.ownerName`，`renderMe`、`paintGreeting`）；输入框里有没保存的改动时不覆盖它。
+   - **读不到**：卡片下面一行（`.error`，`role="alert"`）说「没读到称呼：…」，旁边「重试」；在读到之前输入框只读、两个按钮都不起作用（`aria-disabled`，焦点不丢），所以不会把一个空的称呼当成现在的、写到真的那个上面。重试时按钮说「正在重试…」；读到后这一行消失，焦点在「重试」上就移到输入框。
+   - **保存与恢复默认**：输入框改了才能保存；在输入框里按回车也是保存（输入法在组字时不算）。发之前按服务端的规矩先查，不对就说「没保存：称呼最多 64 个字，且不能换行。」，不发请求。一次只发一个 `PUT`（去掉首尾空白的称呼；清空或按「恢复默认」时是 `null`，回到猫自己的叫法）；这时输入框只读、按钮还能聚焦但不起作用、这一行 `aria-busy`，按下的那个说「正在保存…」或「正在恢复…」。只有服务端的回答才改称呼，三处同时换；恢复默认之后「我」的菜单说「你」，问候语不带名字，「恢复默认」消失，焦点在它上面就移到输入框。在输入框里按 Esc：有没保存的改动时把它放回去、到此为止，设置不关；没改动或保存在路上时照旧关掉设置；输入法自己的 Esc 两样都不做。
+   - **没成**：称呼照旧，输入框里的改动留着，卡片下面一行说原因，再改一下就清掉：4xx 用服务端自己的中文；有中文的 5xx 原样说（「没能确认称呼是否已保存，请刷新后查看。」「没能读到当前设置，这次没有保存。」——这两句说清了到底存没存，前面不再加「没保存：」，请求经 `sessionFetch` 的 `serverError`）；没有中文的 5xx 说「没保存：服务出了点问题，请稍后再试。」；连不上说「没保存：连不上 clowder-bot。」；401 照旧要重新登录。之后一次读取读到的正是输入框里的称呼时，这句话也收起。（复核后只有 4xx 说「没保存」，没收到回答、别的 5xx 和缺称呼的回答改为「没能确认是否已保存」，旁边有「重试」，见下面「复核修正」。）
+   - **登录与登出**：页面载入和用登录码登录时，`app.js` 从 `owner_nickname`、`owner_name` 取称呼，在界面显示之前就画好；登出（`forgetOwner`）和登录过期（`showLogin`）清空，`ownerAvatar.reset()` 把在路上的回答丢掉（不画、不说，401 不会把重新登录的人登出），改动、读不到和说过的话都清掉。头像和称呼的请求现在都走 `app.js` 的 `sessionFetch`（第 72 项），`ownerAvatar.init` 里原来那份同样规矩的请求函数去掉了。
+   - 测试：`tests/owner-avatar-ui.test.ts` 11 → 24 项。新增 12 项是本项的（这一行的样子；什么时候读、一次一个、不盖改动；保存前发出的读取不盖保存的回答；读不到时什么都不发；保存、回车、输入法；Esc；发之前的检查与恰好 64 个字；清空和恢复默认；没成的各种说法；跟着登录登出；登录过期前后的回答；接线、manifest、样式只用原有 token、用词），1 项是测试用的小 DOM 的：在挂好的页面上让 `assert.equal(s.doc.activeElement, s.nick())` 失败，100 ms 内出错，消息里没有文档、父子节点、监听器或循环引用，不到 2000 个字。原因：Node 24 的 `node:assert` 生成失败消息时不用 `[inspect.custom]`，会把节点能枚举的自有属性一路展开，一路展到整个文档和 VM 里的监听器，比较两个节点的断言一失败，消息和差异就大到要几百 GiB（报来的一次是 429 GiB）。现在 `tests/fake-dom.ts` 的节点像真的节点一样，`doc`、`parent`、`kids`、`listeners` 不可枚举，只剩节点自己的状态（标签、属性、开关，这两个节点约 680 个字）；另加了 `_seq` 和一行的 `[inspect.custom]`（如 `<input#oa-nick.oa-nick-input value="" @序号>`），用在 `console.log` 和 `util.inspect` 上。比的是同一个节点（焦点、父节点、某一行）的 23 处改成 `same()`（`assert.ok(a === b)`），1 处 `notEqual` 改成 `assert.ok(a !== b)`，失败时不再去画两个节点。
+   - 结果（Node 24，`--max-old-space-size=1024`）：`node scripts/verify-xbot-frontend.mjs` 通过（78 个上游文件、82 个扩展、94 个页面资源；manifest 只更新了 `app.js`、`owner-avatar.js`、`sidebar.css` 这三个的摘要、说明和署名）；`node --import tsx --test tests/owner-avatar-ui.test.ts tests/vocabulary.test.ts tests/colors.test.ts` 43 项全部通过（24 + 7 + 12）。
+   - 没有看的：这一轮只跑了上面两条命令：没有起预览、没有在浏览器里看，没有跑整个 `npm test`、`tsc --noEmit` 和 `vite build`，`tests/owner-nickname.test.ts` 也不在这次跑的文件里；Safari、Firefox；读屏实测；真实引擎（隔离运行时 3220）上的读写。
+   - 已知局限：只有这个页面知道称呼变了，另一个标签页要重新载入；读只在打开通用时发生，设置开着时别处改了称呼，要切一下通用才看到；猫已经说出口的话不会跟着改。
+   - 复核修正（同日，Codex 复核的一项 P2）：保存的回答丢了或是 5xx 时，原来一律说「没保存：…」，可服务端可能已经写进去了：称呼其实换了，侧栏还是旧的，下面却说没保存。现在按到底知不知道来说：
+     - 确实没存的照旧：4xx 是服务端写之前就拒绝的，「没保存：…」（用服务端自己的中文）；5xx「没能读到当前设置，这次没有保存。」原样说，没有「重试」。
+     - 不知道存没存的：服务端自己说的「没能确认称呼是否已保存，请刷新后查看。」（恢复默认时是「…是否已恢复默认…」）原样说；没收到回答说「没能确认是否已保存：连不上 clowder-bot。」；别的 5xx（包括「Clowder AI 运行时未连接…」这类有中文但不是这两句的）和 200 却没带称呼的回答说「没能确认是否已保存：服务出了点问题，请稍后再试。」。这几种旁边都有「重试」。
+     - 「重试」读一次 `GET /xbot-api/owner/nickname`（同读不到时的「重试」：说「正在重试…」、`aria-busy`，这一行先收起，焦点不丢）。读到的正是这次要存的（保存时是去掉首尾空白的输入框，恢复默认时是空的）就收起这一行，称呼在输入框、「我」的菜单和问候语里一起换好；读到的不是，就说「没保存。」，输入框里的改动留着、「保存」可按。「重试」收起时焦点在它上面就移到输入框。重新打开通用时的那次读取也一样算数；读取本身失败时照旧是「没读到称呼：…」并锁住这一行，之后哪次读到了再照上面说。
+     - 这时输入框和两个按钮照常能用，可以直接再保存一次（它的回答为准）；再改输入框、按 Esc 放回去、登出，这件事就放下，不再提。
+     - 测试：`tests/owner-avatar-ui.test.ts` 24 → 25 项。原来「没成的各种说法」一项改为按上面分开说，每种都查有没有「重试」、输入框还能不能用，并多了引擎不在时的 503；新的一项是「重试」读回：读到了（焦点移到输入框，三处一起换）、没读到这次的（「没保存。」、改动留着、再保存）、不按「重试」直接再保存、恢复默认读回空的和读回旧的、读回本身失败后再读、改输入框和登出后放下。用词检查加上「没能确认是否已保存：」「没保存。」。
+     - manifest 只更新了 `owner-avatar.js` 的说明和摘要。
+     - 结果（Node 24，`--max-old-space-size=1024`）：`node scripts/verify-xbot-frontend.mjs` 通过（78 个上游文件、82 个扩展、94 个页面资源）；`node --import tsx --test tests/owner-avatar-ui.test.ts tests/vocabulary.test.ts tests/colors.test.ts` 44 项全部通过（25 + 7 + 12）。
+     - 没有看的：同上一轮，只跑了这两条命令；没有起预览、没有在浏览器里看。
 
 头像候选保留 N 手绘墨稿、G 3D 玩偶肖像、I 水彩绘本。`/avatar-lab/` 展示当前候选，首轮和第二轮完整样页均归档保留；应用暂不提供这三种画风的主题切换控件。
 

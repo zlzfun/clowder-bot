@@ -142,6 +142,8 @@ export class PreviewNative extends NativeFixture {
     const parts = url.pathname.split('/').map(decodeURIComponent);
     const done = (result: unknown) => { this.calls.push({ path, method, body }); if (this.calls.length > 500) this.calls.splice(0, 250); return structuredClone(result) as T; };
     // The eight templates with the colours the engine gives them, so each cat has its own.
+    if (url.pathname === '/api/config' && method === 'GET') return done({ config: { coCreator: this.coCreator }, revisions: {} });
+    if (url.pathname === '/api/config/co-creator' && method === 'PATCH') return done({ config: { coCreator: this.patchCoCreator(body) } });
     if (url.pathname === '/api/cat-templates' && method === 'GET') return done({ clientDefaults: {}, templates: catTemplates.map(([id, name, roleDescription, personality, teamStrengths, nickname]) =>
       ({ id, name, nickname, roleDescription, personality, teamStrengths, color: this.colour(id) })) });
     // A conversation's folder really exists here (inside the preview's temporary directory), so files can be sent and kept.

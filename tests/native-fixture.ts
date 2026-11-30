@@ -75,6 +75,78 @@ export class NativeFixture implements NativeTransport {
   routingUnavailable: string[] = [];
   /** Installed engine packs in the order the engine lists them (F129) — the first is the one it applies: the manifest and, for this fixture, the default behaviours read from the source. */
   packs: Array<{ name: string; version: string; description: string; packType: string; behaviors: string[] }> = [];
+  /** Owner config snapshot (GET /api/config, PATCH /api/config/co-creator). */
+  coCreator: {
+    name: string;
+    nickname?: string;
+    nicknameSource?: string;
+    aliases: string[];
+    mentionPatterns: string[];
+    timeZone?: string;
+    avatar?: string | null;
+    color?: { primary: string; secondary: string } | null;
+  } = { name: 'co-creator', aliases: [], mentionPatterns: ['@co-creator'] };
+  protected patchCoCreator(body: any) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400, 'Invalid request');
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name) throw new ApiError(400, 'Invalid request');
+    if (!Array.isArray(body.mentionPatterns) || body.mentionPatterns.length === 0) throw new ApiError(400, 'Invalid request');
+    const mentionPatterns: string[] = [];
+    for (const raw of body.mentionPatterns) {
+      if (typeof raw !== 'string' || !raw.trim()) throw new ApiError(400, 'Invalid request');
+      const normalized = raw.trim().startsWith('@') ? raw.trim() : `@${raw.trim()}`;
+      if (normalized.length > 64 || !/^@[^\s<>\x00-\x1f\x7f]+$/u.test(normalized)) throw new ApiError(400, 'Invalid request');
+      if (!mentionPatterns.includes(normalized)) mentionPatterns.push(normalized);
+    }
+    const next: typeof this.coCreator = {
+      ...this.coCreator,
+      name,
+      mentionPatterns,
+    };
+    if (body.aliases !== undefined) {
+      if (!Array.isArray(body.aliases)) throw new ApiError(400, 'Invalid request');
+      const aliases: string[] = [];
+      for (const raw of body.aliases) {
+        if (typeof raw !== 'string' || !raw.trim()) throw new ApiError(400, 'Invalid request');
+        if (!aliases.includes(raw.trim())) aliases.push(raw.trim());
+      }
+      next.aliases = aliases;
+    }
+    if (body.nickname !== undefined) {
+      if (body.nickname === null) {
+        delete next.nickname;
+      } else if (typeof body.nickname === 'string') {
+        const trimmed = body.nickname.trim();
+        if (!trimmed || trimmed.length > 64) throw new ApiError(400, 'Invalid request');
+        next.nickname = trimmed;
+      } else {
+        throw new ApiError(400, 'Invalid request');
+      }
+      next.nicknameSource = 'user';
+    }
+    if (body.timeZone !== undefined) {
+      if (typeof body.timeZone !== 'string' || !body.timeZone.trim()) throw new ApiError(400, 'Invalid request');
+      next.timeZone = body.timeZone.trim();
+    }
+    if (body.avatar !== undefined) {
+      if (body.avatar === null) delete next.avatar;
+      else if (typeof body.avatar === 'string') {
+        const trimmed = body.avatar.trim();
+        if (trimmed) next.avatar = trimmed;
+        else delete next.avatar;
+      } else throw new ApiError(400, 'Invalid request');
+    }
+    if (body.color !== undefined) {
+      if (body.color === null) delete next.color;
+      else if (body.color && typeof body.color === 'object' && !Array.isArray(body.color)
+        && typeof body.color.primary === 'string' && body.color.primary.length > 0
+        && typeof body.color.secondary === 'string' && body.color.secondary.length > 0) {
+        next.color = { primary: body.color.primary, secondary: body.color.secondary };
+      } else throw new ApiError(400, 'Invalid request');
+    }
+    this.coCreator = next;
+    return this.coCreator;
+  }
   /**
    * The engine routes behind 应用 (capability registry, plugin manager), scripted: tests/apps-fixture.ts.
    * One registry in the engine, two scripts here: the 这台电脑 entry (`computer`) is scripted below with what that
@@ -166,6 +238,8 @@ export class NativeFixture implements NativeTransport {
     else if (url.pathname === '/api/cats/runtime-models' && method === 'POST') result = { status: 'live', models: [] };
     else if (url.pathname === '/api/first-run/available-clients' && method === 'GET') result = { clients: this.availableClients };
     else if (path === '/api/accounts') result = { providers: [] };
+    else if (url.pathname === '/api/config' && method === 'GET') result = { config: { coCreator: this.coCreator }, revisions: {} };
+    else if (url.pathname === '/api/config/co-creator' && method === 'PATCH') result = { config: { coCreator: this.patchCoCreator(body) } };
     else if (path === '/api/cats' && method === 'GET') result = { cats: this.cats };
     else if (path === '/api/cats' && method === 'POST') {
       if (body.breedId && body.breedId !== body.catId && !this.cats.some(known => known.breedId === body.breedId)) {

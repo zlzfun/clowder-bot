@@ -28,10 +28,46 @@ const groupTitle = z.string().trim().min(1).max(64).regex(/^[^<>\x00-\x1f\x7f]+$
 const sse = (res: Response, event: string, data: unknown) => {
   if (!res.destroyed && !res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 };
+const ownerNicknameBody = z.object({ nickname: z.string().nullable() }).strict();
+const readCoCreator = (snapshot: unknown): Record<string, unknown> | undefined => {
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return undefined;
+  const config = (snapshot as { config?: unknown }).config;
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return undefined;
+  const coCreator = (config as { coCreator?: unknown }).coCreator;
+  return coCreator && typeof coCreator === 'object' && !Array.isArray(coCreator)
+    ? (coCreator as Record<string, unknown>)
+    : undefined;
+};
+// Upstream packages/shared/src/co-creator-display.ts: legacy prefilled '大当家'
+// is inactive until explicitly set by the user (nicknameSource === 'user').
+const coCreatorNickname = (coCreator: Record<string, unknown> | undefined): string => {
+  if (!coCreator) return '';
+  const raw = typeof coCreator.nickname === 'string' ? coCreator.nickname.trim() : '';
+  if (!raw) return '';
+  if (raw === '大当家' && coCreator.nicknameSource !== 'user') return '';
+  return raw;
+};
+const buildCoCreatorPatch = (cur: Record<string, unknown> | undefined, nickname: string | null): Record<string, unknown> => {
+  const src = cur ?? {};
+  const name = typeof src.name === 'string' && src.name.trim() ? src.name.trim() : 'co-creator';
+  const rawMentions = Array.isArray(src.mentionPatterns)
+    ? src.mentionPatterns.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map(v => v.trim())
+    : [];
+  const mentionPatterns = rawMentions.length > 0 ? rawMentions : ['@co-creator'];
+  // Omit optional fields (aliases, timeZone, avatar, color): upstream updateRuntimeCoCreator
+  // preserves omitted optional fields, avoiding lost updates from concurrent native writers.
+  return { name, mentionPatterns, nickname };
+};
 export function createXbotCoreRouter(bridge: BotBridge) {
   const { store, native } = bridge;
   const router = express.Router();
   const streams = new Set<Response>();
+  let nicknameOp: Promise<void> = Promise.resolve();
+  const serializeNickname = <T>(work: () => Promise<T>): Promise<T> => {
+    const run = nicknameOp.then(work);
+    nicknameOp = run.then(() => undefined, () => undefined);
+    return run;
+  };
   const bot = (name: string) => bridge.cat(name);
   const direct = async (name: string) => bridge.direct(await bot(name));
   const panel = async (cat: NativeCat) => {
@@ -44,11 +80,15 @@ export function createXbotCoreRouter(bridge: BotBridge) {
       native: { cat, thread, queue }, memory_description: '这段对话的共享笔记。长期记忆由 Clowder AI 管理。' };
   };
   router.get('/session', async (_req, res) => {
-    await native.request('/api/health');
+    const [, configSnapshot] = await Promise.all([
+      native.request('/api/health'),
+      native.request('/api/config').catch(() => null),
+    ]);
+    const owner_nickname = configSnapshot ? coCreatorNickname(readCoCreator(configSnapshot)) : '';
     const owner_avatar_url = store.state.ownerAvatarData && store.state.ownerAvatarMime
       ? `/xbot-api/owner/avatar?t=${store.state.ownerAvatarUpdated ?? 0}`
       : '';
-    res.json({ authed: true, owner: 'local', owner_name: '你', owner_avatar_url, app: false, version, build_id: bridge.buildId, tip: '', remote: false, engine: 'clowder-ai' });
+    res.json({ authed: true, owner: 'local', owner_name: owner_nickname || '你', owner_nickname, owner_avatar_url, app: false, version, build_id: bridge.buildId, tip: '', remote: false, engine: 'clowder-ai' });
   });
   router.get('/bots', async (_req, res) => res.json({ bots: (await bridge.cats()).map(cat => bridge.botItem(cat)) }));
   router.get('/bots/status', async (_req, res) => res.json(await bridge.statuses()));
@@ -431,6 +471,40 @@ export function createXbotCoreRouter(bridge: BotBridge) {
   router.delete('/owner/avatar', (_req, res) => {
     saveOwnerAvatar();
     res.json({ avatar: 'generated', avatar_url: '' });
+  });
+  router.get('/owner/nickname', async (_req, res) => {
+    const snapshot = await native.request('/api/config');
+    if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot) || !('config' in snapshot) || !snapshot.config || typeof snapshot.config !== 'object') {
+      throw new ApiError(502, '没能读到称呼设置');
+    }
+    res.json({ nickname: coCreatorNickname(readCoCreator(snapshot)) });
+  });
+  router.put('/owner/nickname', async (req, res) => {
+    const { nickname } = ownerNicknameBody.parse(req.body);
+    if (nickname !== null && /[\r\n\x00-\x1f\x7f]/.test(nickname)) {
+      throw new ApiError(400, '称呼最多 64 个字，且不能换行');
+    }
+    const trimmed = (nickname ?? '').trim();
+    if (trimmed.length > 64) {
+      throw new ApiError(400, '称呼最多 64 个字，且不能换行');
+    }
+    const result = await serializeNickname(async () => {
+      const snapshot = await native.request('/api/config');
+      if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot) || !('config' in snapshot) || !snapshot.config || typeof snapshot.config !== 'object') {
+        throw new ApiError(502, '没能读到当前设置，这次没有保存');
+      }
+      const patch = buildCoCreatorPatch(readCoCreator(snapshot), trimmed || null);
+      const updated = await native.request('/api/config/co-creator', { method: 'PATCH', body: patch });
+      const nextCoCreator = readCoCreator(updated);
+      const confirmed = nextCoCreator ? coCreatorNickname(nextCoCreator) : undefined;
+      if (confirmed !== trimmed) {
+        throw new ApiError(502, trimmed
+          ? '没能确认称呼是否已保存，请刷新后查看'
+          : '没能确认称呼是否已恢复默认，请刷新后查看');
+      }
+      return { nickname: confirmed, owner_name: confirmed || '你' };
+    });
+    res.json(result);
   });
   router.get('/bots/:name/avatar', async (req, res) => {
     const meta = store.bot((await bot(req.params.name)).id);
