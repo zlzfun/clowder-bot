@@ -39,7 +39,7 @@ UI 保留 Bot 名称和文件夹概念，实际成员、执行和历史以 Clowd
 
 `POST /xbot-api/bots` 增加第三种请求体 `{name, simple: {face?, rev?, custom?, about?, personality?, agent?}, idempotencyKey}`：
 
-- 只调用**未打补丁的上游** `POST /api/cats`（固定版本 `42017e0` 的 `routes/cats.ts`），与历史上的 fork／导入路径是同一个原生接口；不经过本地补丁 P005 的 `/api/bot-cat-templates/instantiate`。带 `catConfig` 的完整创建仍走 P005，那是待退出的历史补丁，不因这个流程而扩展。
+- 只调用**未打补丁的上游** `POST /api/cats`（`routes/cats.ts`），与历史上的 fork／导入路径是同一个原生接口；带 `catConfig` 的完整创建也已随退掉 P005 改为同一条适配层组合路径，直接调用未打补丁的 `POST /api/cats`（详见 [猫猫模板接口](cat-templates-api.md) 与 [实现说明](cat-templates-design.md)）。
 - 请求体只有成员本身的字段：`catId`、名字与别名、所选猫脸对应角色模板的颜色、职责／性格／简介、`clientId`、`configurationSource: 'native_tool'`、`defaultModel: ''`。模型与推理强度不写，沿用该 Agent 的本机默认。不传 `breedId`，由原生按新成员处理；头像只存在 Bot 的展示数据里。
 - `face` 是八张猫脸之一，决定头像和颜色，**也决定这只猫是谁、用哪个 Agent**：默认按模板建，职责、性格、擅长取引擎里同名模板的原文（与 `faces[]` 里给界面看的是同一份），Agent 是这张脸自己的（`faces[].tool`），不另选。模板里没写的项用通用的「随叫随到的伙伴」补上。
   - 这张脸的 Agent 在这台电脑上用不了时，创建在询问原生之前被拒绝：422，`code: 'face_unavailable'`，原因就是 `tool.reason`，并说明怎么办（没装的：装好再试或改用自定义；暂不支持的：改用自定义；没登录的：登录后再试）。

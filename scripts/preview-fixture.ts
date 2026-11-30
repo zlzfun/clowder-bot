@@ -52,12 +52,6 @@ const workspaceRoot = realpathSync(workspace);
 const templateColours: Record<string, [string, string]> = { ragdoll: ['#9B7EBD', '#E8DFF5'], 'maine-coon': ['#5B8C5A', '#D4E6D3'], siamese: ['#5B9BD5', '#D6E9F8'],
   'turkish-van': ['#6B6F9E', '#E2E3F0'], dsh: ['#3B7EA1', '#DCEBF2'], 'dragon-li': ['#D4A76A', '#F5EBD7'], bengal: ['#D4853A', '#FAEBDB'], 'golden-chinchilla': ['#C8A951', '#F5EDDA'] };
 const wait = (ms: number) => new Promise<void>(done => setTimeout(done, ms));
-const breeds = ['ragdoll', 'maine-coon', 'siamese', 'turkish-van', 'dsh', 'dragon-li', 'bengal', 'golden-chinchilla'];
-const breedNames: Record<string, [string, string, string | null]> = {
-  ragdoll: ['布偶猫', '宪宪', 'claude'], 'maine-coon': ['缅因猫', '砚砚', 'codex'], siamese: ['暹罗猫', '烁烁', 'agy-native'],
-  'turkish-van': ['梵花猫', '墨墨', 'kimi'], dsh: ['小鲸鱼', '鲸鲸', null], 'dragon-li': ['狸花猫', '小狸花', 'opencode'],
-  bengal: ['孟加拉猫', '斑斑', 'antigravity'], 'golden-chinchilla': ['金渐层', '金哥', 'opencode'],
-};
 const runtimeStatuses = ['configured', 'login_required', 'unknown', 'not_installed'] as const;
 type RuntimeStatus = typeof runtimeStatuses[number];
 const agentSets: Record<string, NativeRuntime[]> = (() => {
@@ -171,30 +165,11 @@ export class PreviewNative extends NativeFixture {
       return done(thread && from.messageId ? { status: 'ready', title: thread.title?.trim() || null, canOpen: true, threadId: thread.id, messageId: from.messageId }
         : { status: 'not_recorded', title: null, canOpen: false });
     }
-    if (url.pathname === '/api/bot-cat-templates' && method === 'GET') return done({ breeds: breeds.map(id => ({ id, name: breedNames[id]![0] })),
-      templates: breeds.map((id, index) => ({ id: 'seed:' + id, revision: index + 1, name: breedNames[id]![0], nameHint: breedNames[id]![1], source: { kind: 'user' },
-        runtimeId: breedNames[id]![2], breed: { mode: 'explicit', breedId: id }, model: { mode: 'inherit' }, effort: { mode: 'inherit' },
-        portrait: { roleDescription: '预览用的角色说明。', personality: '预览', teamStrengths: '预览用的简介' } })) });
-    if (url.pathname === '/api/bot-cat-templates/instantiate' && method === 'POST') {
-      const config = body.catConfig, runtime = this.runtimes.find(r => r.id === config.runtimeId);
-      if (!runtime || !runtime.installed || runtime.readiness?.status === 'login_required') throw new ApiError(422, '这个 Agent 现在不可用');
-      if (this.cats.some(cat => cat.name === body.name && !cat.id.endsWith(body.idempotencyKey.slice(0, 8)))) throw new ApiError(409, '已有同名猫猫');
-      const id = 'bot-preview-' + body.idempotencyKey.slice(0, 8);
-      let cat = this.cats.find(known => known.id === id);
-      if (!cat) {
-        cat = { id, name: body.name, displayName: body.name, nickname: body.name, breedId: config.breed.breedId ?? (runtime.id === 'claude' ? 'ragdoll' : 'maine-coon'),
-          roleDescription: config.portrait.roleDescription, personality: config.portrait.personality, teamStrengths: config.portrait.teamStrengths,
-          clientId: runtime.clientId, configurationSource: 'native_tool', defaultModel: config.model.value ?? '', mentionPatterns: ['@' + body.name],
-          color: { primary: '#888', secondary: '#eee' }, configurationRevision: 'r1', isDefaultResponder: this.cats.length === 0 } as NativeCat;
-        this.cats.push(cat);
-      }
-      return done({ cat, sourceTemplate: null });
-    }
     // Native replays a member creation that carries the same identity; here the same ID is enough.
     if (url.pathname === '/api/cats' && method === 'POST') {
       const existing = this.cats.find(cat => cat.id === body.catId);
       if (existing) return done({ cat: existing });
-      const cat = { ...body, id: body.catId, breedId: body.catId, configurationRevision: 'r1', isDefaultResponder: this.cats.length === 0 } as NativeCat;
+      const cat = { ...body, id: body.catId, breedId: body.breedId ?? body.catId, configurationRevision: 'r1', isDefaultResponder: this.cats.length === 0 } as NativeCat;
       this.cats.push(cat); return done({ cat });
     }
     if (url.pathname === '/api/cats/runtime-models') return done({ status: 'live', models: [{ value: 'default', label: '默认', efforts: ['low', 'medium', 'high'].map(value => ({ value, label: value })) }] });

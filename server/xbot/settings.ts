@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { ApiError } from '../errors.js';
 import { BotBridge, encode } from '../native/bridge.js';
 import { agentInventory, bindAgent, resetAgentDefaults, startSummary } from '../native/agents.js';
-import { type CatTemplate, presentTemplate } from '../native/cat-templates.js';
+import { catTemplateDeleteSchema, catTemplateInputSchema, catTemplateUpdateSchema, presentTemplate } from '../native/cat-templates.js';
 
 export function createXbotSettingsRouter(bridge: BotBridge) {
   const router = Router(), { native, store } = bridge;
@@ -23,16 +23,26 @@ export function createXbotSettingsRouter(bridge: BotBridge) {
     res.json(await native.request('/api/cats/runtime-models', { method: 'POST', body: { runtimeId: req.params.id, ...input } }));
   });
   router.get('/cat-templates', async (_req, res) => {
-    const catalog = await native.request<{ templates: CatTemplate[]; breeds: unknown[] }>('/api/bot-cat-templates');
+    const catalog = await bridge.catTemplates.list();
     res.json({ ...catalog, templates: catalog.templates.map(presentTemplate) });
   });
   router.get('/cat-templates/:id', async (req, res) => {
-    const entry = await native.request<{ template: CatTemplate }>(`/api/bot-cat-templates/${encode(req.params.id)}`);
-    res.json({ ...entry, template: presentTemplate(entry.template) });
+    const template = await bridge.catTemplates.get(req.params.id);
+    res.json({ template: presentTemplate(template) });
   });
-  router.post('/cat-templates', async (req, res) => res.status(201).json(await native.request('/api/bot-cat-templates', { method: 'POST', body: req.body })));
-  router.put('/cat-templates/:id', async (req, res) => res.json(await native.request(`/api/bot-cat-templates/${encode(req.params.id)}`, { method: 'PUT', body: req.body })));
-  router.delete('/cat-templates/:id', async (req, res) => res.json(await native.request(`/api/bot-cat-templates/${encode(req.params.id)}`, { method: 'DELETE', body: req.body })));
+  router.post('/cat-templates', async (req, res) => {
+    const input = catTemplateInputSchema.parse(req.body);
+    res.status(201).json({ template: await bridge.catTemplates.save(input) });
+  });
+  router.put('/cat-templates/:id', async (req, res) => {
+    const { expectedRevision, ...input } = catTemplateUpdateSchema.parse(req.body);
+    res.json({ template: await bridge.catTemplates.save(input, req.params.id, expectedRevision) });
+  });
+  router.delete('/cat-templates/:id', async (req, res) => {
+    const { expectedRevision } = catTemplateDeleteSchema.parse(req.body);
+    await bridge.catTemplates.remove(req.params.id, expectedRevision);
+    res.json({ status: 'ok' });
+  });
   router.put('/bots/:name/agent', async (req, res) => {
     const input = z.union([
       z.object({ runtimeId: z.string().min(1).max(100) }).strict(),

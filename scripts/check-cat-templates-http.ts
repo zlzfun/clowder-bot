@@ -14,6 +14,8 @@ async function call(path: string, method = 'GET', body?: unknown, expected = 200
 const editable = ({ id, revision, source, ...body }: any) => structuredClone(body);
 const configuration = ({ name, nameHint, ...body }: any) => body;
 try {
+  const existingCats = (await call('/native-api/api/cats')).cats as Array<{ breedId?: string }>;
+  const hadRagdoll = existingCats.some(c => c.breedId === 'ragdoll');
   const library = await call('/xbot-api/cat-templates');
   const defaults = library.templates.filter((t: any) => t.source.kind === 'native-seed');
   // Existing user deletions/overrides are preserved; do not reset the library for a test.
@@ -37,11 +39,13 @@ try {
   assert.equal(repeated.native_id, result.native_id);
   const member = async () => (await call('/native-api/api/cats')).cats.find((c: any) => c.id === result.native_id);
   const cat = await member();
-  assert.equal(cat.breedId, 'ragdoll');
+  assert.equal(cat.breedId, hadRagdoll ? 'ragdoll' : cat.id);
   assert.equal(cat.defaultModel, 'claude-opus-5-5');
   assert.equal(cat.cli.effort, 'xhigh');
   assert.equal(cat.personality, '实例独立的性格');
-  assert.equal((await call('/xbot-api/bots')).bots.filter((c: any) => c.name === catName).length, 1);
+  const bots = (await call('/xbot-api/bots')).bots.filter((c: any) => c.name === catName);
+  assert.equal(bots.length, 1);
+  assert.equal(bots[0].templateId, 'ragdoll');
   custom = (await call(`/xbot-api/cat-templates/${encodeURIComponent(custom.id)}`, 'PUT', {
     ...editable(custom), portrait: { ...custom.portrait, roleDescription: '只供之后创建使用的新画像' }, expectedRevision: custom.revision,
   })).template;
@@ -54,7 +58,7 @@ try {
   const statuses = await call('/xbot-api/bots/status');
   const status = statuses.bots.find((b: any) => b.native_id === result.native_id);
   assert.equal(status.active.length, 0); assert.equal(status.queued.length, 0);
-  console.log('Native template CRUD, revision conflict, independent cat snapshot, family mapping, model/effort and idempotent retry verified. No execution started.');
+  console.log('Presentation template CRUD, revision conflict, independent cat snapshot, unpatched POST /api/cats, model/effort and idempotent retry verified. No execution started.');
 } finally {
   if (created) await call(`/xbot-api/bots/${encodeURIComponent(catName)}`, 'DELETE');
   if (custom) await call(`/xbot-api/cat-templates/${encodeURIComponent(custom.id)}`, 'DELETE', { expectedRevision: custom.revision });

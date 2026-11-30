@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { dirname, join } from 'node:path';
 import { ApiError } from '../errors.js';
 import { ProductStore } from '../product-store.js';
 import type { NativeCat, NativeMessage, NativeThread, NativeTransport } from './types.js';
 import { defaultRuntime, faceOfTool, faceTool, faceTools, memberCliArgs, runtimeUnavailable, supportsRuntime, faceTemplates, type Face, type FaceTemplate } from './agents.js';
 import { approvalReceipt, approvalReceiptText, continuationKind, engineNote, messageDisplayText, messagePresentation, replyEnding, replyInProgress, rosterRefusals, scheduledReminder } from './message-presentation.js';
-import { avatarBreed, type CatConfig, type CatTemplate, type SourceTemplate } from './cat-templates.js';
+import { avatarBreed, catInstantiateSchema, CatTemplateStore, inferBotCatBreed, type CatConfig } from './cat-templates.js';
 import { clip } from './text.js';
 import { cardReceipts, messageBlocks, type ApprovalDecision, type RuntimeBlockState } from './blocks.js';
 import { readRuntimeInteractions, runtimeCardBinding, runtimeSummary, runtimeTerminalState } from './runtime-interactions.js';
@@ -71,19 +72,6 @@ const accent = (cat: NativeCat) => hex(cat.color?.primary) && hex(cat.color?.sec
  */
 export const targetRefused = (error: unknown): error is ApiError => error instanceof ApiError && error.status === 409
   && ['ROUTING_TARGET_UNAVAILABLE', 'ROUTING_CONFIRMATION_REQUIRED'].includes(String((error.details as { code?: unknown } | undefined)?.code));
-function inferBreedFromModel(model: string): string | null {
-  const value = model.toLowerCase().trim();
-  const families: [string, RegExp][] = [
-    ['ragdoll', /(?:claude|\bopus\b|\bsonnet\b|\bhaiku\b|\bfable\b)/],
-    ['maine-coon', /(?:\bgpt(?:-|\b)|\bcodex\b|^o[134](?:-|$))/],
-    ['siamese', /gemini/],
-    ['dragon-li', /(?:\bglm(?:-|\b)|zhipu\/)/],
-    ['moonshot', /(?:kimi|moonshot)/],
-    ['dsh', /(?:deepseek|\bdsh\b)/],
-  ];
-  const matches = families.filter(([, pattern]) => pattern.test(value));
-  return matches.length === 1 ? matches[0]![0] : null;
-}
 
 /** Attaches `resetAgent` to `model_not_found` endings only when the sender is a native_tool cat with an explicit model override. */
 function projectEnding(message: NativeMessage, cats: NativeCat[]) {
@@ -107,12 +95,15 @@ export class BotBridge {
   readonly manner: ChatPack;
   /** Which cats may use this computer (the engine's registry) and the driver behind it. Without a driver the feature is absent. */
   readonly computer: Computer;
+  /** Presentation-layer cat templates and idempotent creation snapshots. */
+  readonly catTemplates: CatTemplateStore;
   /** What the owner should hear about a cat a creation just returned, by that very object, until it is said (see noted). Request bookkeeping, in memory. */
   private readonly creationNotices = new WeakMap<NativeCat, string>();
-  constructor(readonly native: NativeTransport, readonly store: ProductStore, readonly workspace: string, driver: ComputerDriver = noComputer) {
+  constructor(readonly native: NativeTransport, readonly store: ProductStore, readonly workspace: string, driver: ComputerDriver = noComputer, legacyTemplateFile?: string) {
     this.workspaces = new Workspaces(this); this.nativeFiles = new NativeFiles(this); this.activity = new Activity(this);
     this.approvals = new Approvals(this); this.manner = new ChatPack(native); this.computer = new Computer(native, driver, (cat, look) => this.stopRunningTurns(cat, look), undefined,
       async ids => { const cats = await this.cats(); return ids.map(id => cats.find(cat => cat.id === id)?.name ?? ''); });
+    this.catTemplates = new CatTemplateStore(join(dirname(store.file), 'cat-templates.json'), () => this.templates(), legacyTemplateFile);
   }
   cats(): Promise<NativeCat[]> { return this.native.request<{ cats: NativeCat[] }>('/api/cats').then(r => r.cats); }
   templates(): Promise<{ templates: RoleTemplate[]; clientDefaults: Record<string, { defaultModel: string; models: string[] }> }> { return this.native.request('/api/cat-templates'); }
@@ -122,9 +113,6 @@ export class BotBridge {
   private readonly simpleRequests = new Map<string, { input: string; body: Record<string, unknown>; face: string; tool: string }>();
   /** The resolutions of those requests that are still being worked out, so that identical requests arriving together share one. */
   private readonly simpleResolving = new Map<string, Promise<{ input: string; body: Record<string, unknown>; face: string; tool: string }>>();
-  /** OpenCode template creation requests in flight or recently resolved, keyed by idempotencyKey. */
-  private readonly templateRequests = new Map<string, { input: string; payload: Record<string, unknown>; sourceTemplate?: SourceTemplate }>();
-  private readonly templateResolving = new Map<string, Promise<{ input: string; payload: Record<string, unknown>; sourceTemplate?: SourceTemplate }>>();
   async runtimes(refresh = false): Promise<NativeRuntime[]> {
     const [{ runtimes }, clients] = await Promise.all([
       this.native.request<{ runtimes: NativeRuntime[] }>(`/api/cats/native-runtimes${refresh ? '?refresh=1' : ''}`),
@@ -536,20 +524,8 @@ export class BotBridge {
     if (input.catConfig) {
       if (source || input.runtimeId || input.templateId || input.persona !== undefined || input.description !== undefined)
         throw new ApiError(400, '创建配置不能与旧版字段混用');
-      if (input.catConfig.runtimeId === 'opencode') return this.createOpencodeTemplateCat(input);
-      // The engine's route names the cat after the request key (patches/0005-cat-templates.patch), so its id is known before it exists.
-      const key = input.idempotencyKey ?? randomUUID(), expected = `bot-${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
-      const { made: result, notice } = await this.computer.guard(expected, () => this.cats().then(cats => cats.some(known => known.id === expected)), () => this.native.request<{ cat: NativeCat; sourceTemplate: SourceTemplate | null }>('/api/bot-cat-templates/instantiate', {
-        method: 'POST', body: { name: input.name, catConfig: input.catConfig,
-          ...(input.sourceTemplate ? { sourceTemplate: input.sourceTemplate } : {}), idempotencyKey: key },
-      }));
-      const cat = result.cat;
-      if (!cat?.id || !cat.breedId) throw new ApiError(502, '引擎的创建结果缺少猫猫身份');
-      const identity = avatarBreed(cat.breedId);
-      Object.assign(this.store.bot(cat.id), { templateId: identity, avatarSeed: input.avatar_seed || `cat:${identity}`,
-        timezone: input.timezone, ...(result.sourceTemplate ? { sourceTemplate: result.sourceTemplate } : {}) });
-      this.store.save();
-      return this.noted(await this.withStartingArguments(cat), notice);
+      if (!input.idempotencyKey) throw new ApiError(400, '创建猫猫需要请求标识');
+      return this.createTemplateCat(input);
     }
     if (input.sourceTemplate) throw new ApiError(400, '缺少创建配置');
     if ((await this.cats()).some(c => c.name.toLowerCase() === input.name.toLowerCase())) throw new ApiError(409, '已经有一只叫这个名字的猫猫了', undefined, 'name_taken');
@@ -576,101 +552,191 @@ export class BotBridge {
     this.store.save();
     return this.noted(await this.withStartingArguments(cat), notice);
   }
-  /** Composes OpenCode template creation on unpatched POST /api/cats because P005 rejects opencode. */
-  private async createOpencodeTemplateCat(input: CreateBot): Promise<NativeCat> {
-    const config = input.catConfig!;
-    if (!config.portrait.roleDescription.trim()) throw new ApiError(422, '请填写职责');
-    if (config.effort.mode === 'explicit') throw new ApiError(422, 'OpenCode 不支持设置推理强度');
-    const key = input.idempotencyKey ?? randomUUID(), expected = `bot-${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
-    const model = config.model.mode === 'explicit' ? config.model.value.replace(/\/+$/, '') : '';
-    const requestHash = createHash('sha256').update(JSON.stringify([input.name, { ...config, model: { ...config.model, ...(config.model.mode === 'explicit' ? { value: model } : {}) } }, input.sourceTemplate ?? null])).digest('hex');
-    const different = () => new ApiError(409, '创建请求的配置已改变，请重新创建');
-    const existing = (await this.cats()).find(known => known.id === expected);
-    let sent = this.templateRequests.get(key);
-    if (sent && sent.input !== requestHash) {
-      if (existing) throw different();
-      this.templateRequests.delete(key);
-      sent = undefined;
-    }
-    if (!sent && existing) {
-      if (existing.name !== input.name || existing.clientId !== 'opencode' || (existing.defaultModel ?? '') !== model
-        || existing.roleDescription !== config.portrait.roleDescription
-        || (config.breed.mode === 'explicit' && existing.breedId && existing.breedId !== config.breed.breedId)) throw different();
-      const meta = this.store.bot(existing.id);
-      const identity = avatarBreed(existing.breedId ?? (config.breed.mode === 'explicit' ? config.breed.breedId : 'dragon-li'));
-      Object.assign(meta, { templateId: identity, avatarSeed: input.avatar_seed || meta.avatarSeed || `cat:${identity}`, ...(input.timezone ? { timezone: input.timezone } : {}) });
-      this.store.save();
-      return this.withStartingArguments(existing);
-    }
-    if (sent && !existing) {
-      const runtime = (await this.runtimes(true)).find(r => r.id === 'opencode');
-      if (!runtime || !runtime.installed || runtimeUnavailable(runtime)) { this.templateRequests.delete(key); sent = undefined; }
-    }
-    if (!sent) {
-      const flight = `${key}:${requestHash}`;
-      let resolving = this.templateResolving.get(flight);
-      if (!resolving) {
-        resolving = this.resolveOpencodeTemplate(input, key, expected, model, requestHash).finally(() => this.templateResolving.delete(flight));
-        this.templateResolving.set(flight, resolving);
+  /**
+   * Composes catConfig template creation across all supported native runtimes
+   * (claude, codex, kimi, opencode) directly over unpatched POST /api/cats.
+   * Passes breedId only when that breed already exists in the native catalog,
+   * otherwise omits breedId while passing the breed's color.
+   */
+  private async createTemplateCat(input: CreateBot): Promise<NativeCat> {
+    const key = input.idempotencyKey!;
+    const creationInput = catInstantiateSchema.parse({
+      name: input.name,
+      catConfig: input.catConfig!,
+      ...(input.sourceTemplate ? { sourceTemplate: input.sourceTemplate } : {}),
+      idempotencyKey: key,
+    });
+    const config = creationInput.catConfig;
+    const expected = `bot-${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
+
+    return this.catTemplates.withCreationLock(async () => {
+      let reservation = await this.catTemplates.previous(creationInput);
+      const model = config.model.mode === 'explicit' ? config.model.value.replace(/\/+$/, '') : '';
+      if (!reservation) {
+        const existingCats = await this.cats();
+        const existing = existingCats.find(known => known.id === expected);
+        if (existing) {
+          const different = () => new ApiError(409, '创建请求的配置已改变，请重新创建', undefined, 'request_changed');
+          const runtimes = await this.runtimes();
+          const runtime = config.runtimeId ? runtimes.find(r => r.id === config.runtimeId) : undefined;
+          if (!runtime || !supportsRuntime(runtime)) throw different();
+          const existingEffort = (existing.cli && typeof existing.cli === 'object' ? (existing.cli as Record<string, unknown>).effort : undefined) ?? null;
+          const expectedEffort = config.effort.mode === 'explicit' ? config.effort.value : null;
+          const expectedStrengths = config.portrait.strengths?.filter(s => s.length > 0);
+          const meta = this.store.bot(existing.id);
+          if (existing.name !== creationInput.name
+            || existing.clientId !== runtime.clientId
+            || (existing.defaultModel ?? '') !== model
+            || existingEffort !== expectedEffort
+            || existing.roleDescription !== config.portrait.roleDescription
+            || (existing.personality ?? '') !== (config.portrait.personality ?? '')
+            || (existing.teamStrengths ?? '') !== (config.portrait.teamStrengths ?? '')
+            || (existing.caution ?? null) !== (config.portrait.caution ?? null)
+            || JSON.stringify(existing.strengths ?? []) !== JSON.stringify(expectedStrengths ?? [])
+            || (config.breed.mode === 'explicit' && existing.breedId && !existing.breedId.startsWith('bot-') && existing.breedId !== config.breed.breedId)
+            || (meta.sourceTemplate && (!creationInput.sourceTemplate || meta.sourceTemplate.id !== creationInput.sourceTemplate.id || meta.sourceTemplate.revision !== creationInput.sourceTemplate.revision))) {
+            throw different();
+          }
+          const knownBreed = existing.breedId && !existing.breedId.startsWith('bot-')
+            ? existing.breedId
+            : (config.breed.mode === 'explicit' ? config.breed.breedId : inferBotCatBreed(model) ?? 'ragdoll');
+          const identity = avatarBreed(knownBreed);
+          Object.assign(meta, {
+            templateId: identity,
+            avatarSeed: input.avatar_seed || meta.avatarSeed || `cat:${identity}`,
+            ...(input.timezone ? { timezone: input.timezone } : {}),
+          });
+          this.store.save();
+          return this.withStartingArguments(existing);
+        }
+
+        if (!config.portrait.roleDescription.trim()) throw new ApiError(422, '请填写职责');
+        if (config.model.mode === 'explicit' && !model) throw new ApiError(400, '模型名称无效');
+        const library = await this.catTemplates.list();
+        if (config.breed.mode === 'explicit' && !library.breeds.some(b => b.id === (config.breed as { breedId: string }).breedId)) {
+          throw new ApiError(422, '请选择有效猫种');
+        }
+        if (creationInput.sourceTemplate) {
+          const tpl = library.templates.find(t => t.id === creationInput.sourceTemplate!.id);
+          if (!tpl || tpl.revision !== creationInput.sourceTemplate.revision) {
+            throw new ApiError(409, '模板已更新或删除，请重新选择');
+          }
+        }
+        const runtimes = await this.runtimes(true);
+        const runtime = runtimes.find(r => r.id === config.runtimeId);
+        if (!runtime || !runtime.installed) throw new ApiError(422, '未检测到所选 Agent');
+        if (!supportsRuntime(runtime)) throw new ApiError(422, '所选 Agent 尚未适配');
+        if (runtime.readiness?.status === 'login_required' || runtime.readiness?.status === 'not_installed') {
+          throw new ApiError(422, '请先配置所选 Agent');
+        }
+        if (existingCats.some(cat => cat.id !== expected && cat.name.toLowerCase() === creationInput.name.toLowerCase())) {
+          throw new ApiError(409, '已有同名猫猫', undefined, 'name_taken');
+        }
+
+        let effectiveModel = model;
+        if (runtime.id === 'opencode') {
+          if (config.effort.mode === 'explicit') throw new ApiError(422, 'OpenCode 不支持设置推理强度');
+          effectiveModel = model || runtime.configuredModel || '';
+        } else {
+          const catalog = await this.native.request<{
+            defaultModel?: string; selectedModel?: string;
+            effortOptions?: Array<{ value: string }>;
+            models: Array<{ value: string; efforts?: Array<{ value: string }> }>;
+          }>('/api/cats/runtime-models', {
+            method: 'POST',
+            body: { runtimeId: runtime.id, ...(model ? { model } : {}) },
+          });
+          effectiveModel = model || catalog.defaultModel || runtime.configuredModel || '';
+          const efforts = catalog.models.find(m => m.value === effectiveModel)?.efforts
+            ?? (catalog.selectedModel === effectiveModel ? catalog.effortOptions : undefined);
+          const explicitEffort = config.effort.mode === 'explicit' ? config.effort.value : null;
+          if (explicitEffort !== null && efforts !== undefined && !efforts.some(e => e.value === explicitEffort)) {
+            throw new ApiError(422, efforts.length ? '该模型不支持所选推理强度' : '该模型不支持设置推理强度');
+          }
+        }
+
+        const breedId = config.breed.mode === 'explicit' ? config.breed.breedId : inferBotCatBreed(effectiveModel);
+        const breed = library.breeds.find(b => b.id === breedId);
+        if (!breed) throw new ApiError(422, config.breed.mode === 'explicit' ? '请选择有效猫种' : '无法判断猫种，请手动选择');
+
+        const latestCats = await this.cats();
+        if (latestCats.some(cat => cat.id !== expected && cat.name.toLowerCase() === creationInput.name.toLowerCase())) {
+          throw new ApiError(409, '已有同名猫猫', undefined, 'name_taken');
+        }
+        const breedExists = latestCats.some(cat => cat.breedId === breed.id);
+        const strengths = config.portrait.strengths?.filter(s => s.length > 0);
+        const portrait = {
+          ...config.portrait,
+          ...(config.portrait.strengths !== undefined ? (strengths?.length ? { strengths } : { strengths: undefined }) : {}),
+        };
+        if (portrait.strengths === undefined) delete portrait.strengths;
+
+        const payload: Record<string, unknown> = {
+          catId: expected,
+          name: creationInput.name,
+          displayName: creationInput.name,
+          nickname: creationInput.name,
+          ...(breedExists ? { breedId: breed.id } : {}),
+          color: breed.color,
+          mentionPatterns: [`@${creationInput.name}`, `@${expected}`],
+          clientId: runtime.clientId,
+          configurationSource: 'native_tool',
+          defaultModel: model,
+          cli: {
+            ...(runtime.command ? { command: runtime.command } : {}),
+            effort: config.effort.mode === 'explicit' ? config.effort.value : null,
+            defaultArgs: [],
+          },
+          ...portrait,
+        };
+        reservation = await this.catTemplates.reserve(creationInput, payload, breed.id);
       }
-      const resolved = await resolving, kept = this.templateRequests.get(key);
-      sent = kept?.input === requestHash ? kept : resolved;
-      this.templateRequests.set(key, sent);
-      for (const old of this.templateRequests.keys()) { if (this.templateRequests.size <= 50) break; this.templateRequests.delete(old); }
-    }
-    const journey = 'clowder-bot-template';
-    const { made: result, notice } = await this.computer.guard(expected, () => this.cats().then(known => known.some(c => c.id === expected)), async () => {
-      const latestCats = await this.cats();
-      const createdAlready = latestCats.find(c => c.id === expected);
-      if (!createdAlready && latestCats.some(c => c.name.toLowerCase() === input.name.toLowerCase())) {
-        if (this.templateRequests.get(key) === sent) this.templateRequests.delete(key);
-        throw new ApiError(409, '已有同名猫猫');
-      }
-      return this.native.request<{ cat: NativeCat }>('/api/cats', {
-        method: 'POST',
-        headers: { 'x-cat-cafe-onboarding-journey': journey, 'idempotency-key': `onboarding:${journey}:cat:${key}` },
-        body: sent!.payload,
+
+      const journey = 'clowder-bot-template';
+      const { made: result, notice } = await this.computer.guard(
+        expected,
+        () => this.cats().then(cats => cats.some(known => known.id === expected)),
+        async () => {
+          const currentCats = await this.cats();
+          const already = currentCats.find(known => known.id === expected);
+          const body = { ...reservation!.payload };
+          if (!already) {
+            if (currentCats.some(known => known.name.toLowerCase() === creationInput.name.toLowerCase())) {
+              throw new ApiError(409, '已有同名猫猫', undefined, 'name_taken');
+            }
+            if (typeof body.breedId === 'string' && !currentCats.some(known => known.breedId === body.breedId)) {
+              delete body.breedId;
+              reservation = await this.catTemplates.updatePendingPayload(key, body);
+            }
+          }
+          return this.native.request<{ cat: NativeCat }>('/api/cats', {
+            method: 'POST',
+            headers: {
+              'x-cat-cafe-onboarding-journey': journey,
+              'idempotency-key': `onboarding:${journey}:cat:${key}`,
+            },
+            body,
+          });
+        },
+      );
+      const cat = result.cat;
+      if (!cat?.id) throw new ApiError(502, '引擎的创建结果缺少猫猫身份');
+      const payloadBreed = typeof reservation!.payload.breedId === 'string' ? reservation!.payload.breedId : undefined;
+      const resolvedBreed = (cat.breedId && !cat.breedId.startsWith('bot-'))
+        ? cat.breedId
+        : (reservation!.breedId ?? payloadBreed ?? (config.breed.mode === 'explicit' ? config.breed.breedId : undefined));
+      const identity = avatarBreed(resolvedBreed ?? cat.breedId ?? 'ragdoll');
+      const meta = this.store.bot(cat.id);
+      const sourceTemplate = meta.sourceTemplate ?? reservation.sourceTemplate;
+      Object.assign(meta, {
+        templateId: identity,
+        avatarSeed: input.avatar_seed || meta.avatarSeed || `cat:${identity}`,
+        ...(input.timezone ? { timezone: input.timezone } : {}),
+        ...(sourceTemplate ? { sourceTemplate } : {}),
       });
+      this.store.save();
+      return this.noted(await this.withStartingArguments(cat), notice);
     });
-    const cat = result.cat;
-    if (!cat?.id) throw new ApiError(502, '引擎的创建结果缺少猫猫身份');
-    const resolvedBreed = cat.breedId ?? String(sent.payload.breedId ?? 'dragon-li');
-    const identity = avatarBreed(resolvedBreed);
-    const meta = this.store.bot(cat.id);
-    const sourceTemplate = meta.sourceTemplate ?? sent.sourceTemplate;
-    Object.assign(meta, {
-      templateId: identity, avatarSeed: input.avatar_seed || `cat:${identity}`,
-      timezone: input.timezone, ...(sourceTemplate ? { sourceTemplate } : {}),
-    });
-    this.store.save();
-    return this.noted(await this.withStartingArguments(cat), notice);
-  }
-  private async resolveOpencodeTemplate(input: CreateBot, key: string, expected: string, model: string, requestHash: string) {
-    const config = input.catConfig!;
-    const [cats, catalog, runtimes] = await Promise.all([
-      this.cats(),
-      this.native.request<{ templates: CatTemplate[]; breeds: Array<{ id: string; name: string; color?: { primary: string; secondary: string } }> }>('/api/bot-cat-templates'),
-      this.runtimes(true),
-    ]);
-    const tpl = input.sourceTemplate ? catalog.templates.find(t => t.id === input.sourceTemplate!.id) : undefined;
-    if (input.sourceTemplate && (!tpl || tpl.revision !== input.sourceTemplate.revision))
-      throw new ApiError(409, '模板已更新或删除，请重新选择');
-    const runtime = runtimes.find(r => r.id === 'opencode');
-    if (!runtime || !runtime.installed) throw new ApiError(422, '未检测到所选 Agent');
-    const blocked = runtimeUnavailable(runtime);
-    if (blocked) throw new ApiError(422, blocked);
-    if (cats.some(cat => cat.name.toLowerCase() === input.name.toLowerCase())) throw new ApiError(409, '已有同名猫猫');
-    const breedId = config.breed.mode === 'explicit' ? config.breed.breedId : inferBreedFromModel(model);
-    const breed = catalog.breeds.find(b => b.id === breedId);
-    if (!breed) throw new ApiError(422, config.breed.mode === 'explicit' ? '请选择有效猫种' : '无法判断猫种，请手动选择');
-    const payload: Record<string, unknown> = {
-      catId: expected, name: input.name, displayName: input.name, nickname: input.name, breedId: breed.id,
-      color: breed.color ?? { primary: '#888888', secondary: '#eeeeee' }, mentionPatterns: [`@${input.name}`, `@${expected}`],
-      clientId: 'opencode', configurationSource: 'native_tool', defaultModel: model,
-      cli: { ...(runtime.command ? { command: runtime.command } : {}), effort: null, defaultArgs: [] },
-      ...config.portrait,
-    };
-    return { input: requestHash, payload, ...(tpl ? { sourceTemplate: { id: tpl.id, revision: tpl.revision, name: tpl.name } } : {}) };
   }
   /**
    * The CLI arguments a new cat starts with (memberCliArgs), written as their
