@@ -2587,6 +2587,106 @@ test('a late first answer cannot take the thread back from the transcript read t
 });
 
 // ---------------------------------------------------------------- wiring
+// Item 73 (T-35): one refresh control across the drawer.
+test('item 73 (T-35): the drawer\'s refresh controls are one control — 文件, 任务 and 定时任务 are each the 28px icon button with the refresh-cw glyph, a name and the same tooltip', async () => {
+  const files = filesPage();
+  await settle();
+  const tasks = tasksPage(() => []);
+  tasks.ws.observe(team, 'g-1', true);
+  await settle();
+  // 定时任务 (schedules.js) in the same small DOM, with an icon hook like the one app.js passes it (ClowderSchedules.mount(root, { api, bot, icon })).
+  const doc = new Doc();
+  const window: Any = { crypto: { randomUUID: () => 'uuid-1' } };
+  vm.runInContext(read('client/public/schedules.js'), vm.createContext({ window, document: doc }));
+  const host = doc.createElement('div');
+  doc.body.append(host);
+  const icon = (name: string) => { const svg = doc.createElementNS('svg', 'svg'); svg.className = 'icon'; svg.dataset.icon = name; return svg; };
+  const section = window.ClowderSchedules.mount(host, { api: async () => ({ routines: [], currentThreadId: 'thread-A', timezone: 'Asia/Shanghai' }), bot: 'Ada', icon }) as El;
+  await settle();
+  const shape = (b: El) => ({
+    tag: b.tagName, kind: b.className.split(' ').filter(c => c === 'ghost' || c === 'ws-ib'), text: textOf(b),
+    glyphs: b.children.map(c => [c.tagName, c.dataset.icon]), tip: b.dataset.tip, label: b.getAttribute('aria-label'),
+  });
+  const refresh = all(section).find(e => e.classList.contains('sched-refresh'))!;
+  const controls = { 文件: labelled(files.root, '刷新文件'), 任务: labelled(tasks.root, '刷新任务'), 定时任务: refresh };
+  for (const [page, b] of Object.entries(controls)) {
+    const want = b.getAttribute('aria-label')!;
+    assert.deepEqual(plain(shape(b)), { tag: 'BUTTON', kind: ['ghost', 'ws-ib'], text: '', glyphs: [['SVG', 'refresh-cw']], tip: want, label: want }, page);
+  }
+  assert.deepEqual(Object.values(controls).map(b => b.getAttribute('aria-label')), ['刷新文件', '刷新任务', '刷新']);
+  // Each sits at the right end of its section's head, beside the heading.
+  assert.ok(controls.文件.parent!.classList.contains('ws-sec-head') && controls.任务.parent!.classList.contains('ws-sec-head'));
+  assert.ok(refresh.parent!.classList.contains('sched-tools') && refresh.parent!.parent!.classList.contains('sched-head'));
+  // workspace.js keeps its own two as they were; schedules.js draws its glyph through the shell's icon and keeps the word only without one.
+  const ws = read('client/public/workspace.js'), sched = read('client/public/schedules.js');
+  assert.match(ws, /iconButton\("refresh-cw", "刷新文件", /);
+  assert.match(ws, /iconButton\("refresh-cw", "刷新任务", /);
+  assert.match(ws, /const b = button\("ghost ws-ib", null, onClick, label\);\n\s+b\.dataset\.tip = label;/);
+  assert.match(sched, /const refreshIcon = glyph\("refresh-cw"\);/);
+  assert.match(sched, /button\(refreshIcon \? "ghost ws-ib sched-refresh" : "text-btn sched-refresh", refreshIcon \? null : "刷新", /);
+  assert.doesNotMatch(sched, /refreshBtn\.textContent = (?!refreshing)/, 'paintTop never writes words over the icon');
+  // The same size and glyph: 28px from .ghost.ws-ib, the glyph 15px in both heads.
+  const wsCss = read('client/public/workspace.css'), schedCss = read('client/public/schedules.css');
+  assert.match(wsCss, /\.ghost\.ws-ib \{ width: 28px; height: 28px; min-width: 28px; min-height: 28px; \}/);
+  assert.match(wsCss, /\.ws-sec-head \.ghost\.ws-ib svg \{ width: 15px; height: 15px; \}/);
+  assert.match(schedCss, /\.sched-tools \.ghost\.ws-ib\.sched-refresh svg\{width:15px;height:15px\}/);
+});
+
+// Item 73 (T-34, in part): the dock's busy-cat stack gets the seam the other overlapping stacks have; the rail's highlight fades out on the way out.
+test('item 73 (T-34): the dock\'s busy-cat stack has a 1px seam of the surface behind it like .greet-stack and a group\'s seats, and the open chat\'s highlight fades out of the rail instead of letting go at once', () => {
+  const css = read('client/public/polish.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  // What applies everywhere and each @media block's body.
+  const media: Array<{ query: string; body: string }> = [];
+  let top = '', at = 0;
+  for (const m of css.matchAll(/@media ([^{]+)\{/g)) {
+    if (m.index! < at) continue;
+    let depth = 1, i = m.index! + m[0].length;
+    for (; depth && i < css.length; i++) depth += css[i] === '{' ? 1 : css[i] === '}' ? -1 : 0;
+    top += css.slice(at, m.index);
+    media.push({ query: m[1].trim(), body: css.slice(m.index! + m[0].length, i - 1) });
+    at = i;
+  }
+  top += css.slice(at);
+  const flat = (v: string) => v.replace(/\s+/g, ' ').trim();
+  const rule = (body: string, sel: string) => { const m = new RegExp('(?:^|\\})\\s*' + sel + ' \\{([^}]*)\\}').exec(body); assert.ok(m, 'no rule ' + sel); return flat(m![1]); };
+  // The seam: the chat's background, the line's hover fill while it is hovered; a ring round a photo, the cat's own outline for a clay cat.
+  assert.equal(rule(top, '\\.work-stack'), '--work-seam: var(--bg);');
+  assert.equal(rule(top, '\\.wrow:hover \\.work-stack'), '--work-seam: var(--x-fill-1);');
+  assert.equal(rule(top, '\\.work-stack > \\.avatar'), 'box-shadow: 0 0 0 1px var(--work-seam);');
+  const SEAM = 'drop-shadow(1px 0 0 var(--work-seam)) drop-shadow(-1px 0 0 var(--work-seam)) drop-shadow(0 1px 0 var(--work-seam)) drop-shadow(0 -1px 0 var(--work-seam))';
+  assert.equal(rule(top, '\\.work-stack > \\.avatar:has\\(> svg\\[data-cat-id\\]\\)'), 'box-shadow: none; filter: ' + SEAM + ';');
+  // The same seam the café gives the greeting stack (with its own surface) and a group's seats (1px of --seat-seam).
+  const cafe = read('client/public/cafe-theme.css');
+  assert.match(flat(cafe), /\.greet-stack > \.avatar:has\(> svg\[data-cat-id\]\) \{ box-shadow: none; filter: drop-shadow\(1px 0 0 var\(--x-win\)\) drop-shadow\(-1px 0 0 var\(--x-win\)\) drop-shadow\(0 1px 0 var\(--x-win\)\) drop-shadow\(0 -1px 0 var\(--x-win\)\); \}/);
+  assert.match(flat(cafe), /\.avatar\.group > \.seat \{[^}]*box-shadow: 0 0 0 1px var\(--seat-seam\);/);
+  assert.match(cafe, /\.main \.avatar\.group \{ --seat-seam: var\(--bg\); \}/, 'the chat\'s surface is --bg, as for a group face in the chat');
+  // Only on the stack's faces: the +N count and other avatars are untouched; only existing tokens.
+  assert.doesNotMatch(top, /\.work-stack (?![>{])[^{]*\{|\.work-stack > (?!\.avatar)/);
+  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+  // Both stacks are drawn on the dock's work line (a .wrow), in the chat.
+  assert.match(read('client/public/app.js'), /const row = el\("button", "wrow"\);[^\n]*\n[^\n]*\n[^\n]*\n\s+const stack = el\("span", "work-stack"\);/);
+  assert.match(read('client/public/workspace.js'), /const row = button\("wrow ws-strip-row", null, \(\) => openTasks\(\)\);/);
+
+  // The rail: on a wide screen, the highlight fades over the sidebar's own fade while the sidebar widens; nothing moves with reduced motion.
+  const SEL = '\\.sidebar\\.side-moving\\.side-arriving :is\\(\\.item\\.active, \\.pin\\.active\\)';
+  const wide = media.filter(m => m.query === '(min-width: 768px)');
+  assert.equal(wide.length, 1);
+  assert.equal(rule(wide[0].body, SEL), 'transition: background var(--side-fade, var(--dur-pop-close)) ease-out;');
+  const still = media.filter(m => m.query === '(prefers-reduced-motion: reduce)');
+  assert.equal(still.length, 1);
+  assert.equal(rule(still[0].body, SEL), 'transition: none;');
+  assert.ok(css.indexOf('(prefers-reduced-motion: reduce)') > css.indexOf('(min-width: 768px)'), 'the reduced-motion rule comes later, so it wins at the same specificity');
+  assert.doesNotMatch(top, /side-arriving/, 'only inside those two blocks');
+  // It outranks sidebar.css's rule (which loads later): three classes before :is() against two.
+  const side = read('client/public/sidebar.css');
+  assert.match(side, /\.sidebar\.side-arriving :is\(\.item\.active, \.pin\.active, \.side-apps\) \{ background: transparent; transition: none; \}/);
+  assert.match(side, /--side-fade: var\(--dur-pop-close\);/);
+  const styles = [...read('client/index.html').matchAll(/<link rel="stylesheet" href="\/([^"]+)"/g)].map(m => m[1]);
+  assert.ok(styles.indexOf('polish.css') < styles.indexOf('sidebar.css'));
+  const classes = (sel: string) => (sel.replace(/:is\(([^)]*)\)/, (_m, list: string) => list.split(',')[0]).match(/\.[\w-]+/g) || []).length;
+  assert.ok(classes('.sidebar.side-moving.side-arriving :is(.item.active, .pin.active)') > classes('.sidebar.side-arriving :is(.item.active, .pin.active, .side-apps)'));
+});
+
 test('the page loads the workspace scripts before app.js and their styles last; the shell wires 文件, 历史对话 and the composer, and no longer posts to the retired paste route', () => {
   const html = read('client/index.html'), app = read('client/public/app.js'), css = read('client/public/workspace.css');
   const scripts = [...html.matchAll(/<script src="\/([^"]+)"/g)].map(m => m[1]);

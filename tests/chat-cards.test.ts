@@ -494,6 +494,44 @@ test('notifications: nothing on first sight, a cat\'s unread latest reply or a n
   assert.match(N.turnedOff(false), /^已关闭。这个浏览器没能记住这个设置/);
 });
 
+// Item 73 (T-08): a reply's notification is its first visible line, as the server reads it (last.firstLine).
+test('item 73: a reply\'s notification says its first line (last.firstLine) and falls back to last.text when the server does not send one', () => {
+  const N = notifyRules();
+  const told = (last: Any) => {
+    let mem = new Map();
+    const step = (data: Any) => { const out = N.decide(mem, N.chats(data), () => false); mem = out.memory; return plain(out.notes); };
+    step(status([{ bot: '团子', native_id: 'cat-1', activity: act({ last: reply('m0'), unread: 0 }) }]));
+    const notes = step(status([{ bot: '团子', native_id: 'cat-1', activity: act({ last, unread: 1 }) }]));
+    assert.equal(notes.length, 1);
+    return notes[0];
+  };
+  const whole = '查好了，纸箱让猫觉得安全 第二段：温度也有关系 第三段：味道';
+  // The first line, not the whole preview.
+  const first = told(reply('m1', whole, { firstLine: '查好了，纸箱让猫觉得安全' }));
+  assert.equal(first.text, '查好了，纸箱让猫觉得安全');
+  assert.deepEqual(plain(N.words(first, '')), { title: '团子', body: '查好了，纸箱让猫觉得安全' });
+  // As one line: control characters and runs of space are flattened, as last.text's are.
+  assert.equal(told(reply('m2', whole, { firstLine: '  查好了\t\u0007纸箱   安全 ' })).text, '查好了 纸箱 安全');
+  // An older server (no firstLine), an empty or blank one, or one that is not a string: last.text, as before.
+  for (const firstLine of [undefined, '', '   ', '\u0000\n', null, 42, { text: '不是字' }, ['数组']]) {
+    const note = told(reply('m3', whole, firstLine === undefined ? {} : { firstLine }));
+    assert.equal(note.text, whole, 'falls back for ' + JSON.stringify(firstLine));
+    assert.equal(N.words(note, '').body, whole);
+  }
+  // Clipped at 80 characters in the body, like last.text.
+  const long = '字'.repeat(120);
+  assert.equal(Array.from(N.words(told(reply('m4', '别的', { firstLine: long })), '').body).length, 81);
+  // Neither: the files, or that a message came.
+  assert.equal(N.words(told(reply('m5', '', { firstLine: '', files: 2 })), '').body, '发来 2 个文件');
+  assert.equal(N.words(told(reply('m6', '', { firstLine: '' })), '').body, '发来一条消息');
+  // In a group too.
+  let mem = new Map();
+  const step = (data: Any) => { const out = N.decide(mem, N.chats(data), () => false); mem = out.memory; return plain(out.notes); };
+  step(status([], [{ id: 'g1', activity: act({ threadId: 'tg', last: reply('g0'), unread: 0 }) }]));
+  const group = step(status([], [{ id: 'g1', activity: act({ threadId: 'tg', last: reply('g1', whole, { firstLine: '第一行' }), unread: 1 }) }]));
+  assert.deepEqual(plain(N.words(group[0], '周末小组')), { title: '团子 · 周末小组', body: '第一行' });
+});
+
 // Review 2026-11-11 (frontend-r5), findings 5, 7 and 8.
 test('notifications know a cat by its native ID, take the first successful read of each part as what was already there, and never tell one request twice when its approvals could not be read', () => {
   const N = notifyRules();

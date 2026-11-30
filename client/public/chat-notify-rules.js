@@ -2,7 +2,9 @@
 // No DOM, no network, no browser API: chat-notify.js asks these with the
 // status the shell already polls (GET /xbot-api/bots/status: each chat's
 // activity with its unread count, its latest line `last` and its open
-// approvals) and tests load the same file.
+// approvals) and tests load the same file. A reply is told by its first line
+// (`last.firstLine`: the first visible line, the server's own reading of the
+// reply's words); a server that does not send it falls back to `last.text`.
 //
 // A notification only repeats what that status says: a cat's reply that is
 // the chat's latest line and still unread, or a request for confirmation that
@@ -89,7 +91,7 @@
             const card = !!asks && asks.some((i) => i.messageId === id);
             if (away && !card && last.from === "cat" && a.unread > 0) {
               notes.push({ kind: "reply", key: c.key, type: c.type, id: c.id, nativeId: c.nativeId, tag: tagOf(id, ""), messageId: id,
-                catId: str(last.catId), catName: oneLine(last.catName), text: oneLine(last.text), files: Number.isSafeInteger(last.files) ? last.files : 0 });
+                catId: str(last.catId), catName: oneLine(last.catName), text: oneLine(str(last.firstLine)) || oneLine(last.text), files: Number.isSafeInteger(last.files) ? last.files : 0 });
             }
           }
         }

@@ -30,7 +30,7 @@
   unreadHasMore: boolean;
   latestMessageId: string | null; // 最新可见的非草稿猫回复；不是已读证明
   // 这个会话里最新说出的一句，供会话列表显示与按时间排序；没有或读不到时为 null
-  last: {messageId:string; time:string; from:'owner'|'cat'; catId?:string; catName?:string; text:string; files:number} | null;
+  last: {messageId:string; time:string; from:'owner'|'cat'; catId?:string; catName?:string; text:string; firstLine?:string; files:number} | null;
   errors: Array<{source:string;message:string}>;
   warmth?: 'warm' | 'expired'; // 单聊在 readStatus='ready' 且当前无运行／排队任务时，由原生活跃会话的 cacheWarmth.status 投影；unknown 或读取失败时省略
 }
@@ -38,7 +38,7 @@
 
 - items 是原生事实投影，按待确认、失败、运行、排队、未完成任务排序。没有证据不造状态；`readStatus` 非 ready 时不能推断空闲／全部完成。
 - 单聊会顺带只读查询原生 `GET /api/threads/:threadId/sessions?catId=…` 的活跃会话 `cacheWarmth.status`（F338）：仅当 `readStatus === 'ready'` 且无正在运行或排队的任务时投影 `warmth: 'warm' | 'expired'`；查询失败或原生返回 `unknown` 时静默省略，不计入 `errors` 也不影响 `readStatus`。前端只在状态为 `expired` 且当前对话空闲（无待处理项、未读或局部失败）时显示轻声提示（「隔了一阵，下一句可能慢一点」），不出现缓存、会话、模型或计费术语。
-- `last` 取当前返回页里最新的一条：用户消息（应用代发的开场邀请除外，回执未到时按该会话里的邀请原文识别）或可见的猫回复（草稿、处理中、已停止、被显式发言取代的执行记录都不算；显示文字为空且没有文件的也不算，例如带署名的 `SILENT` 或只有署名的一行；同一页折叠成表情回应的回复保留在 `last` 中以便列表预览，但不再计入 `unread` 与 `latestMessageId`）。`text` 是去掉署名、压成一行、最多 140 字的显示文字；只交付文件的回复 `text` 为空、`files` 为文件数，由前端措辞。它只是同一次原生消息读取的另一种投影，不另存。
+- `last` 取当前返回页里最新的一条：用户消息（应用代发的开场邀请除外，回执未到时按该会话里的邀请原文识别）或可见的猫回复（草稿、处理中、已停止、被显式发言取代的执行记录都不算；显示文字为空且没有文件的也不算，例如带署名的 `SILENT` 或只有署名的一行；同一页折叠成表情回应的回复保留在 `last` 中以便列表预览，但不再计入 `unread` 与 `latestMessageId`）。`text` 是去掉署名、压成一行、最多 140 字的显示文字（供侧栏预览）；`text` 非空时同时附带 `firstLine`（去掉署名与 Markdown 记号后的第一个非空可见行，最多 140 字，供桌面通知正文提取真正的首行）；只交付文件的回复 `text` 为空、`files` 为文件数，由前端措辞。它只是同一次原生消息读取的另一种投影，不另存。
 - 审批只投影原生 `resolution:open` 且有当前会话的真实卡片坐标；`messageId` 用于定位。一个 Task 的 doing／blocked 与 invocation running 分开，不凭 Task 推断执行。
 - 现有 `GET /xbot-api/bots/status`（另支持 `/xbot-api/status`）的 bot 项保留旧字段，增加 `thread_id`、`activity`；同时返回 `groups:[{id,thread_id,activity}]`。有当前待审批时 state 为 awaiting；读取不全且没有已证实执行时为 unknown；其他保持 running／queued／idle。仅新消息影响 unread，审批数量独立保留。
 - `POST <scope>/read {expectedThreadId,messageId}` 确认用户实际看到的回复（不限 `latestMessageId`，只单调前进），返回 `{threadId,readMessageId}`；会话变化返回 409，不能确认不属于该会话的消息。GET 不会标已读，后台轮询、隐藏页面、浏览旧消息不能确认最新回复。前端在页面可见、当前会话、最新回复在视野内时直接确认它；当最新回复还没画出或还在视野下方时，改而确认视野里已看到的最新一条猫回复（并在确认非最新一条后重新读取 `/activity` 刷新剩余未读，不在侧栏提前清零），且防旧请求串会话。

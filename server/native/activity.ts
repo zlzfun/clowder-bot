@@ -3,7 +3,7 @@ import type { BotBridge, QueueView } from './bridge.js';
 import { approvalReceipt, engineNote, messageDisplayText, messagePresentation, replyEnding, replyInProgress } from './message-presentation.js';
 import { PageReading, soleEmoji } from './reactions.js';
 import type { NativeCat, NativeMessage } from './types.js';
-import { clip, plainLine } from './text.js';
+import { clip, firstPlainLine, firstRawLine, plainLine } from './text.js';
 import { blockLine, messageBlocks, requestLine } from './blocks.js';
 import { approvalLine } from './approvals.js';
 import { readRuntimeInteractionsPartial, runtimeCardBinding, runtimeSummary } from './runtime-interactions.js';
@@ -16,7 +16,7 @@ export interface ActivityView {
   threadId: string; readStatus: 'ready'|'partial'|'unavailable'; items: ActivityItem[];
   counts: Record<ActivityItem['kind'], number>; unread: number|null; unreadHasMore: boolean; latestMessageId: string|null;
   /** The newest thing said in the conversation, for a contact-list line and its order. Null when nothing was said or it cannot be read. */
-  last: { messageId: string; time: string; from: 'owner'|'cat'; catId?: string; catName?: string; text: string; files: number }|null;
+  last: { messageId: string; time: string; from: 'owner'|'cat'; catId?: string; catName?: string; text: string; firstLine?: string; files: number }|null;
   errors: Array<{ source: string; message: string }>;
   active: QueueView['activeInvocations']; queued: QueueView['queue'];
   /** F338 cache warmth of the direct chat's active session when confirmed warm or expired. */
@@ -146,8 +146,11 @@ export class Activity {
             const words = requestLine(said) ?? messageDisplayText(said, threadId, names.find(cat => cat.id === said.catId)?.name);
             // A cat writes Markdown; the list shows its words. What the owner typed stays as typed.
             const text = ((said.type === 'user' ? words : plainLine(words) || words) || blockLine(rich.blocks) || (rich.hidden ? '发来了暂时无法显示的内容' : '')).replace(/\s+/g, ' ').trim();
+            const clipped = clip(text, 140);
+            const firstLine = clipped ? (said.type === 'user' ? firstRawLine(words, 140) : firstPlainLine(words, 140)) || clipped : '';
             view.last = { messageId: said.id, time: new Date(Math.max(said.timestamp, followed(said)?.timestamp ?? 0)).toISOString(), from: said.type === 'user' ? 'owner' : 'cat',
-              ...(said.type === 'user' ? {} : annotate(said.catId)), text: clip(text, 140),
+              ...(said.type === 'user' ? {} : annotate(said.catId)), text: clipped,
+              ...(firstLine ? { firstLine } : {}),
               files: this.bridge.workspaces.messageFiles(threadId, said).length };
           }
           for (const message of unread) if (message.lifecycle?.status === 'failed') {

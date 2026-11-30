@@ -525,6 +525,68 @@ test('review r15: one failure keeps the words that say it failed whole — the c
   assert.match(css, /\.cx-row\[data-kind="failure"\] \.cx-label \{ flex: 1 1 0; \}/);
 });
 
+// The CSS of a stylesheet without comments, split into what applies everywhere and the body of each @media block.
+function cssParts(path: string) {
+  const css = read(path).replace(/\/\*[\s\S]*?\*\//g, '');
+  const media: Array<{ query: string; body: string }> = [];
+  let top = '', at = 0;
+  for (const m of css.matchAll(/@media ([^{]+)\{/g)) {
+    if (m.index! < at) continue;
+    let depth = 1, i = m.index! + m[0].length;
+    for (; depth && i < css.length; i++) depth += css[i] === '{' ? 1 : css[i] === '}' ? -1 : 0;
+    top += css.slice(at, m.index);
+    media.push({ query: m[1].trim(), body: css.slice(m.index! + m[0].length, i - 1) });
+    at = i;
+  }
+  return { top: top + css.slice(at), media };
+}
+
+test('item 73 (T-08): one failure with a reason at 390 wide — the reason is never squeezed to nothing: a long name gives way sooner, the pair may shrink, and on a phone a longer reason or the counts after it wrap inside a small card with the arrow pinned', async () => {
+  const { top, media } = cssParts('client/public/chat-experience.css');
+  // Review r15's three rules stay as they were.
+  assert.match(top, /\.cx-row \.cx-said-fail \{ display: inline-grid; grid-template-columns: minmax\(0, auto\) max-content; align-items: center; \}/);
+  assert.match(top, /\.cx-row \.cx-said-fail > \.cx-what \{ max-width: none; overflow: visible; \}/);
+  assert.match(top, /\.cx-row\[data-kind="failure"\] \.cx-label \{ flex: 1 1 0; \}/);
+  // Everywhere: the pair may be narrower than the whole name (its column gives way), and with a reason a long name stops at 10em.
+  assert.match(top, /\.cx-row \.cx-said-fail \{ min-width: 0; max-width: 100%; \}/);
+  assert.match(top, /\.cx-row\[data-kind="failure"\]:has\(\.cx-label\) \.cx-said-fail > \.cx-who \{ max-width: 10em; \}/);
+  // Only on a phone: the card that may wrap, never on a wider screen.
+  assert.doesNotMatch(top, /\.cx-row[^{}]*\{[^}]*(?:flex-wrap|position: absolute|height: auto|5\.5em)/);
+  const phone = media.filter(m => m.query === '(max-width: 640px)');
+  assert.equal(phone.length, 1, 'one phone block');
+  const body = phone[0].body;
+  const ROW = '\\.cx-row\\[data-kind="failure"\\]:has\\(\\.cx-label\\)';
+  const rule = (sel: string) => { const m = new RegExp('(?:^|\\})\\s*' + sel + ' \\{([^}]*)\\}').exec(body); assert.ok(m, 'no rule ' + sel); return m![1].replace(/\s+/g, ' ').trim(); };
+  assert.equal(rule(ROW), 'height: auto; min-height: 28px; padding: 4px 26px 4px 6px; position: relative; flex-wrap: wrap; row-gap: 2px; border-radius: var(--x-r-card);');
+  assert.equal(rule(ROW + ' > \\.cx-chev'), 'position: absolute; right: 8px; top: 8px;');
+  assert.equal(rule(ROW + ' \\.cx-said-fail > \\.cx-who'), 'max-width: 5.5em;');
+  assert.equal(rule(ROW + ' \\.cx-label'), 'flex: 1 1 auto; max-width: 100%;');
+  assert.equal(rule(ROW + ' :is\\(\\.cx-rest, \\.cx-partial\\)'), 'max-width: 100%; overflow: hidden; text-overflow: ellipsis;');
+  // The padding on the right is the pinned arrow's room: its offset from the edge and its width (app.css's .wrow .icon:last-child), so no words run under it.
+  const arrow = Number(/^\.wrow \.icon:last-child \{ width: (\d+)px;/m.exec(read('client/public/app.css'))![1]);
+  const padRight = Number(/padding: 4px (\d+)px 4px 6px;/.exec(rule(ROW))![1]), right = Number(/right: (\d+)px;/.exec(rule(ROW + ' > \\.cx-chev'))![1]);
+  assert.ok(padRight >= right + arrow, padRight + ' >= ' + right + ' + ' + arrow);
+  // Only existing tokens.
+  assert.doesNotMatch(body, /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+
+  // What the rules hang on, as the line draws one failure with a reason and other counts: the reason and the arrow are the row's own children, the arrow last.
+  const NAME = '一只名字有二十个字那么长的橘色大猫咪呀呀';
+  const reason = '模型返回了 401：登录已经过期，请在终端里重新登录以后再试一次';
+  const p = page(path => (path.endsWith('/activity') ? activity({ readStatus: 'partial', errors: [{ source: 'tasks', message: 'x' }],
+    items: [{ id: 'f', kind: 'failure', label: NAME + '这次没完成：' + reason, catId: 'cat-f', catName: NAME, messageId: 'm-f' }, { id: 'r1', kind: 'running', label: '正在整理资料', catId: 'cat-c', catName: '墨墨' }],
+    counts: { approval: 0, failure: 1, running: 1, queued: 0, task: 0 } }) : {}));
+  p.cx.select(ada);
+  p.cx.observe(ada, 'thread-A', true);
+  await settle();
+  const row = p.strip().querySelector('.cx-row')!;
+  assert.equal(row.dataset.kind, 'failure');
+  const kids = row.children.map(c => c.className);
+  assert.deepEqual(kids.slice(1), ['cx-said-fail', 'cx-label', 'cx-rest', 'cx-partial', 'icon cx-chev']);
+  assert.equal(row.querySelector('.cx-label')!.textContent, reason);
+  assert.equal(row.querySelector('.cx-label')!.title, reason, 'the whole reason on hover when it is cut short');
+  assert.match(row.getAttribute('aria-label')!, new RegExp('^' + NAME + '这次没完成，' + reason + '，'), 'a screen reader hears the whole name and reason');
+});
+
 test('concurrent approvals: the line leads with both, keeps the other counts, steps the old lines aside, and opens in place onto items that find their message or Task', async () => {
   const p = page(path => (path.endsWith('/activity') ? busy() : {}));
   p.cx.select(ada);
