@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { Doc as FakeDoc, El as FakeEl } from './fake-dom.js';
 
 // The sidebar's controls (docs/xbot-frontend.md item 43; the owner's reference:
 // Grok Bot's sidebar): 搜索 and 新建 at the top of the full sidebar, the
@@ -174,13 +175,110 @@ test('the owner\'s face is a person of ours, drawn inline: never one of the clay
   // The shell draws it for the owner wherever the owner was a cat before (the footer was the only place).
   const app = read('client/public/app.js');
   const renderMe = /\n {2}function renderMe\(\) \{\n[\s\S]*?\n {2}\}\n/.exec(app)![0];
-  assert.match(renderMe, /window\.ClowderSidebar\.ownerFace\(\)/);
+  // Since item 70 with the owner's own photo when there is one (state.ownerAvatarUrl, the session's owner_avatar_url).
+  assert.match(renderMe, /window\.ClowderSidebar\.ownerFace\(url\)/);
   assert.doesNotMatch(app, /avatar\([^)]*"me"\)/, 'no cat face is made for the owner anywhere');
   // From the tokens, in both themes: the accent on the avatar tile (拿铁's accent is its primary, the café's coffee; since
   // item 48 every 配色's accent stands 3:1 against that tile, which a primary like 蜂蜜's light yellow does not).
   const css = read('client/public/sidebar.css');
   assert.match(css, /\.avatar\.owner \{ color: var\(--accent-ink\); \}/);
   assert.match(css, /\.avatar\.owner \.owner-collar \{ fill: none; stroke: var\(--x-avatar-bg\);/);
+});
+
+// Item 70: the owner's own photo. sidebar.js runs here over tests/fake-dom.ts, whose elements dispatch events.
+function fakeSidebar() {
+  const doc = new FakeDoc();
+  const window: Any = {};
+  vm.runInContext(read('client/public/sidebar.js'), vm.createContext({ window, document: doc, console, setTimeout, clearTimeout }));
+  return { doc, S: window.ClowderSidebar };
+}
+const drawnPerson = (face: FakeEl) => face.children.length === 1 && face.children[0]!.tagName === 'SVG' && face.children[0]!.getAttribute('data-owner') === '';
+
+test('item 70: ownerFace(url) is the owner\'s own photo in the same round face; a photo that cannot be shown gives way to the person in place', () => {
+  const { doc, S } = fakeSidebar();
+  const url = '/xbot-api/owner/avatar?t=7';
+  const face: FakeEl = S.ownerFace(url, doc);
+  assert.equal(face.className, 'avatar me owner', 'the same face: the sidebar, the rail and 设置 size and round it as before');
+  assert.equal(face.getAttribute('data-photo'), url, 'it says which photo it was asked for');
+  assert.deepEqual(face.children.map(k => k.tagName), ['IMG']);
+  const img = face.children[0]!;
+  assert.equal(img.src, url);
+  assert.equal(img.alt, '', 'decorative: the button around it is named (我), as the drawn person is aria-hidden');
+  assert.equal(face.querySelector('svg'), null, 'no person under the photo');
+  // The photo fails (gone, the server down, signed out): the person, drawn as before, in the same face.
+  img.dispatch('error');
+  assert.ok(drawnPerson(face));
+  const svg = face.children[0]!;
+  assert.equal(svg.getAttribute('aria-hidden'), 'true');
+  assert.deepEqual(svg.children.map(k => k.getAttribute('class')), ['owner-head', 'owner-body', 'owner-collar']);
+  assert.equal(face.getAttribute('data-photo'), url, 'still the photo it was asked for, so the caller does not ask again');
+  // A second error (the browser retries nothing, but a stray one) changes nothing.
+  img.dispatch('error');
+  assert.ok(drawnPerson(face) && face.children[0] === svg);
+  // No photo: the person, without data-photo. ownerFace(doc), as before item 70, is the person too.
+  for (const none of [S.ownerFace('', doc), S.ownerFace(doc), S.ownerFace(null, doc), S.ownerFace(42, doc)] as FakeEl[]) {
+    assert.ok(drawnPerson(none));
+    assert.equal(none.getAttribute('data-photo'), null);
+    assert.equal(none.className, 'avatar me owner');
+  }
+  // The photo is a plain <img> in the face: app.css .avatar > img fills and crops it, the rail rounds it as the drawn faces.
+  const appCss = read('client/public/app.css');
+  assert.match(appCss, /\.avatar > img \{ width: 100%; height: 100%; object-fit: cover; display: block; \}/);
+  assert.match(appCss, /\.sidebar\.rail \.avatar > svg, \.sidebar\.rail \.avatar > img \{ border-radius: 50%; overflow: hidden; \}/);
+});
+
+test('item 70: renderMe draws the owner\'s photo in the sidebar (full and rail alike: one face), only again when the photo changes, back to the person without one; 设置\'s 头像 follows each time', () => {
+  const { doc } = fakeSidebar();
+  const window: Any = {};
+  const context = vm.createContext({ window, document: doc, console });
+  vm.runInContext(read('client/public/sidebar.js'), context);
+  const app = read('client/public/app.js');
+  const renderMe = /\n {2}function renderMe\(\) \{\n[\s\S]*?\n {2}\}\n/.exec(app)![0];
+  const slot = doc.createElement('span'); slot.id = 'me-avatar';
+  const name = doc.createElement('span'); name.id = 'me-name';
+  doc.body.append(slot, name);
+  let painted = 0;
+  Object.assign(context, { state: { ownerName: '你', ownerAvatarUrl: '' }, $: (id: string) => doc.getElementById(id), ownerAvatar: { paint: () => { painted++; } } });
+  vm.runInContext(renderMe, context);
+  const run = () => vm.runInContext('renderMe()', context);
+  const face = () => slot.children[0]!;
+  run();
+  assert.ok(drawnPerson(face()), 'no photo: the person');
+  assert.equal(name.textContent, '你');
+  assert.equal(painted, 1);
+  const person = face();
+  run();
+  assert.equal(face(), person, 'unchanged: not drawn again');
+  // A photo: drawn once, kept while it is the same (no flicker, no new request; the move glides the same button).
+  context.state.ownerAvatarUrl = '/xbot-api/owner/avatar?t=1';
+  run();
+  const photo = face();
+  assert.equal(photo.children[0]!.tagName, 'IMG');
+  assert.equal(photo.children[0]!.src, '/xbot-api/owner/avatar?t=1');
+  run(); run();
+  assert.equal(face(), photo);
+  assert.equal(photo.children[0]!.tagName, 'IMG');
+  // It cannot be shown: the person, and the next renderMe does not ask for the same photo again.
+  photo.children[0]!.dispatch('error');
+  assert.ok(drawnPerson(photo));
+  run();
+  assert.equal(face(), photo, 'the broken photo is not asked for again');
+  // Replaced (a new t=): drawn again with the new photo. Restored to the default: the person.
+  context.state.ownerAvatarUrl = '/xbot-api/owner/avatar?t=2';
+  run();
+  assert.notEqual(face(), photo);
+  assert.equal(face().children[0]!.src, '/xbot-api/owner/avatar?t=2');
+  context.state.ownerAvatarUrl = '';
+  run();
+  assert.ok(drawnPerson(face()));
+  assert.equal(slot.children.length, 1);
+  assert.equal(painted, 8, '设置 → 通用\'s 头像 repainted with every renderMe');
+  // The face is the account button's only child, in the full sidebar and the rail alike (index.html; the move glides the button).
+  assert.match(read('client/index.html'), /<button id="account" class="account-trigger"[^>]*>\s*<span id="me-avatar"><\/span>\s*<\/button>/);
+  assert.match(read('client/public/sidebar.js'), /const GLIDE = "[^"]*\.account-trigger[^"]*";/);
+  // The only owner face the shell draws is this one: owner bubbles carry no face, 我's menu only the name and this computer.
+  assert.equal(app.match(/ClowderSidebar\.ownerFace\(/g)!.length, 1);
+  assert.doesNotMatch(app, /avatar\([^)]*"me"\)|ownerAvatarUrl[^\n]*avatar\(/);
 });
 
 // ---------------------------------------------------------------- the move

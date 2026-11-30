@@ -5,7 +5,9 @@
 //
 //   ownerFace()  the owner's face: a small person of ours in café tones, drawn
 //                inline, never one of the cats (the cats are clay portraits
-//                from cat-avatars.js; the owner is not a cat).
+//                from cat-avatars.js; the owner is not a cat). Since item 70,
+//                ownerFace(url) is the owner's own photo when they uploaded
+//                one, the person again if it cannot be shown.
 //   motion()     the move between the full sidebar and the 72px rail. The
 //                width follows the pointer at once while the grip is dragged
 //                in the full range; only the snap into or out of the rail is
@@ -37,9 +39,32 @@
   // on its latte tile (sidebar.css colours it from the tokens, both themes).
   // No ears, no clay, no dots or spinner, so it reads neither as a cat nor as
   // a cat at work, from 28 to 44 px.
-  function ownerFace(doc = document) {
+  //
+  // ownerFace(url, doc): the owner's own photo when url is a non-empty string
+  // (item 70: uploaded in 设置 → 通用, GET /xbot-api/owner/avatar), else the
+  // person. A photo that fails to load gives way to the person in place. The
+  // face keeps the url it was asked for in data-photo, so a caller can tell
+  // whether it still shows the right one without drawing it again.
+  // ownerFace(doc), as before item 70, is the person.
+  function ownerFace(url, doc) {
+    if (url && typeof url === "object") { doc = url; url = ""; }
+    doc = doc || document;
+    const src = typeof url === "string" ? url : "";
     const face = doc.createElement("span");
     face.className = "avatar me owner";
+    if (!src) { face.append(person(doc)); return face; }
+    face.setAttribute("data-photo", src);
+    const img = doc.createElement("img");
+    img.alt = "";
+    img.addEventListener("error", function broken() {
+      img.removeEventListener("error", broken);
+      if (img.parentNode === face) face.replaceChildren(person(doc));
+    });
+    img.src = src;
+    face.append(img);
+    return face;
+  }
+  function person(doc) {
     const svg = doc.createElementNS(NS, "svg");
     svg.setAttribute("viewBox", "0 0 36 36");
     svg.setAttribute("aria-hidden", "true");
@@ -52,8 +77,7 @@
     part("circle", { class: "owner-head", cx: "18", cy: "13.6", r: "6.6" });
     part("path", { class: "owner-body", d: "M4.8 37c0-8.6 5.9-14.2 13.2-14.2S31.2 28.4 31.2 37z" });
     part("path", { class: "owner-collar", d: "M14.9 23.6 18 27.4l3.1-3.8" });
-    face.append(svg);
-    return face;
+    return svg;
   }
 
   // ---- the move between the full sidebar and the rail ----

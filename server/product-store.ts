@@ -36,6 +36,9 @@ interface ProductState {
   groupThreadIds: string[];
   folders: string[];
   deviceName?: string;
+  ownerAvatarData?: string;
+  ownerAvatarMime?: string;
+  ownerAvatarUpdated?: number;
   /** Presentation sequence numbers only. Messages remain in native storage. */
   messageRefs: Record<string, Record<string, number>>;
   projects: ProjectPresentation[];
@@ -60,6 +63,9 @@ const presentationSchema = z.object({
     sourceTemplate: z.object({ id: z.string(), revision: z.number().int().nonnegative(), name: z.string() }).strict().optional(),
   }).strict()),
   groupThreadIds: z.array(z.string()), folders: z.array(z.string()), deviceName: z.string().optional(),
+  ownerAvatarData: z.string().min(1).optional(),
+  ownerAvatarMime: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']).optional(),
+  ownerAvatarUpdated: z.number().finite().nonnegative().optional(),
   messageRefs: z.record(z.string(), z.record(z.string(), z.number().int().positive())),
   projects: z.array(z.object({ id: z.string(), name: z.string(), path: z.string(), sharedPath: z.string(), createdAt: z.number() }).strict()).default([]),
   groupProjects: z.record(z.string(), z.string()).default({}),

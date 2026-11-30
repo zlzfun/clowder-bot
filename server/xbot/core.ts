@@ -45,7 +45,10 @@ export function createXbotCoreRouter(bridge: BotBridge) {
   };
   router.get('/session', async (_req, res) => {
     await native.request('/api/health');
-    res.json({ authed: true, owner: 'local', owner_name: '你', app: false, version, tip: '', remote: false, engine: 'clowder-ai' });
+    const owner_avatar_url = store.state.ownerAvatarData && store.state.ownerAvatarMime
+      ? `/xbot-api/owner/avatar?t=${store.state.ownerAvatarUpdated ?? 0}`
+      : '';
+    res.json({ authed: true, owner: 'local', owner_name: '你', owner_avatar_url, app: false, version, tip: '', remote: false, engine: 'clowder-ai' });
   });
   router.get('/bots', async (_req, res) => res.json({ bots: (await bridge.cats()).map(cat => bridge.botItem(cat)) }));
   router.get('/bots/status', async (_req, res) => res.json(await bridge.statuses()));
@@ -221,6 +224,107 @@ export function createXbotCoreRouter(bridge: BotBridge) {
       || (mime === 'image/webp' && bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP');
     if (!valid) throw new ApiError(415, '只支持 PNG、JPEG、GIF 和 WebP 图片');
   };
+  const hasFileFieldName = (disp: string): boolean => {
+    if (!/^content-disposition:\s*form-data(?:\s*;|\s*$)/i.test(disp)) return false;
+    let i = disp.indexOf(';') + 1;
+    while (i > 0 && i < disp.length) {
+      let inQuote = false, end = i;
+      while (end < disp.length) {
+        const ch = disp[end]!;
+        if (ch === '\\' && inQuote) { end += 2; continue; }
+        if (ch === '"') inQuote = !inQuote;
+        else if (ch === ';' && !inQuote) break;
+        end++;
+      }
+      if (disp.slice(i, end).trim() === 'name="file"') return true;
+      i = end < disp.length ? end + 1 : 0;
+    }
+    return false;
+  };
+  const parseAvatarUpload = (req: express.Request): { bytes: Buffer; mime: string } => {
+    const boundary = req.headers['content-type']?.match(/boundary=(?:"([^"]+)"|([^;\s]+))/i)?.slice(1).find(Boolean);
+    if (!boundary || boundary.length > 200 || !Buffer.isBuffer(req.body)) throw new ApiError(400, '需要上传头像文件');
+    const dashBoundary = Buffer.from(`--${boundary}`), crlf = Buffer.from('\r\n'), crlf2 = Buffer.from('\r\n\r\n');
+    const crlfBoundary = Buffer.concat([crlf, dashBoundary]);
+    const bytes = req.body as Buffer;
+    const isPadding = (at: number, allowEof: boolean): boolean => {
+      let k = at;
+      while (k < bytes.length && (bytes[k] === 0x20 || bytes[k] === 0x09)) k++;
+      return (allowEof && k === bytes.length) || bytes.subarray(k, k + 2).equals(crlf);
+    };
+    let pos = bytes.subarray(0, dashBoundary.length).equals(dashBoundary) ? 0 : bytes.indexOf(crlfBoundary);
+    if (pos > 0) pos += 2;
+    let avatar: Buffer | undefined, mime = '', sawClose = false;
+    while (pos >= 0 && bytes.subarray(pos, pos + dashBoundary.length).equals(dashBoundary)) {
+      const afterStart = pos + dashBoundary.length;
+      if (bytes.subarray(afterStart, afterStart + 2).equals(Buffer.from('--')) && isPadding(afterStart + 2, true)) { sawClose = true; break; }
+      if (!isPadding(afterStart, false)) break;
+      const headerStart = bytes.indexOf(crlf, afterStart) + 2;
+      const headEnd = bytes.indexOf(crlf2, headerStart);
+      if (headEnd < 0) throw new ApiError(400, '上传格式不正确');
+      let search = headEnd + 4, next = -1, isClose = false;
+      while (search < bytes.length) {
+        const cand = bytes.indexOf(crlfBoundary, search);
+        if (cand < 0) break;
+        const after = cand + crlfBoundary.length;
+        if (isPadding(after, false)) { next = cand; break; }
+        if (bytes.subarray(after, after + 2).equals(Buffer.from('--')) && isPadding(after + 2, true)) {
+          next = cand; isClose = true; break;
+        }
+        search = cand + 2;
+      }
+      if (next < 0) throw new ApiError(400, '上传数据不完整');
+      const headers = bytes.subarray(headerStart, headEnd).toString('utf8').split('\r\n');
+      const disp = headers.find(h => /^content-disposition:/i.test(h)) ?? '';
+      if (!avatar && hasFileFieldName(disp)) {
+        avatar = bytes.subarray(headEnd + 4, next);
+        const ct = headers.find(h => /^content-type:/i.test(h)) ?? '';
+        mime = ct.match(/^content-type:\s*([^\s;]+)/i)?.[1]?.toLowerCase() ?? '';
+      }
+      if (isClose) { sawClose = true; break; }
+      pos = next + 2;
+    }
+    if (!sawClose) throw new ApiError(400, '上传数据不完整');
+    if (!avatar) throw new ApiError(400, '未收到头像文件');
+    validateAvatar(avatar, mime);
+    return { bytes: avatar, mime };
+  };
+  const saveOwnerAvatar = (next?: { data: string; mime: string; updated: number }) => {
+    const prev = {
+      ownerAvatarData: store.state.ownerAvatarData,
+      ownerAvatarMime: store.state.ownerAvatarMime,
+      ownerAvatarUpdated: store.state.ownerAvatarUpdated,
+    };
+    if (next) Object.assign(store.state, { ownerAvatarData: next.data, ownerAvatarMime: next.mime, ownerAvatarUpdated: next.updated });
+    else { delete store.state.ownerAvatarData; delete store.state.ownerAvatarMime; delete store.state.ownerAvatarUpdated; }
+    try { store.save(); }
+    catch (err) {
+      if (prev.ownerAvatarData !== undefined) store.state.ownerAvatarData = prev.ownerAvatarData; else delete store.state.ownerAvatarData;
+      if (prev.ownerAvatarMime !== undefined) store.state.ownerAvatarMime = prev.ownerAvatarMime; else delete store.state.ownerAvatarMime;
+      if (prev.ownerAvatarUpdated !== undefined) store.state.ownerAvatarUpdated = prev.ownerAvatarUpdated; else delete store.state.ownerAvatarUpdated;
+      throw err;
+    }
+  };
+  const ownerAvatarHeaders = (mime: string) => ({
+    'Content-Type': mime,
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cache-Control': 'private, no-cache',
+  });
+  router.get('/owner/avatar', (_req, res) => {
+    if (!store.state.ownerAvatarData || !store.state.ownerAvatarMime) throw new ApiError(404, '尚未设置自定义头像');
+    res.set(ownerAvatarHeaders(store.state.ownerAvatarMime)).send(Buffer.from(store.state.ownerAvatarData, 'base64'));
+  });
+  router.post('/owner/avatar', express.raw({ type: 'multipart/form-data', limit: '3mb' }), (req, res) => {
+    const { bytes, mime } = parseAvatarUpload(req);
+    const now = Date.now(), updated = now > (store.state.ownerAvatarUpdated ?? 0) ? now : (store.state.ownerAvatarUpdated ?? 0) + 1;
+    saveOwnerAvatar({ data: bytes.toString('base64'), mime, updated });
+    res.json({ avatar: 'custom', avatar_url: `/xbot-api/owner/avatar?t=${updated}` });
+  });
+  router.delete('/owner/avatar', (_req, res) => {
+    saveOwnerAvatar();
+    res.json({ avatar: 'generated', avatar_url: '' });
+  });
   router.get('/bots/:name/avatar', async (req, res) => {
     const meta = store.bot((await bot(req.params.name)).id);
     if (!meta.avatarData) throw new ApiError(404, '这只猫猫用的是自带的头像');
@@ -228,20 +332,8 @@ export function createXbotCoreRouter(bridge: BotBridge) {
   });
   router.post('/bots/:name/avatar', express.raw({ type: 'multipart/form-data', limit: '3mb' }), async (req, res) => {
     const cat = await bot(req.params.name);
-    const boundary = req.headers['content-type']?.match(/boundary=(?:"([^"]+)"|([^;]+))/i)?.slice(1).find(Boolean);
-    if (!boundary || boundary.length > 200 || !Buffer.isBuffer(req.body)) throw new ApiError(400, '需要上传头像文件');
-    const marker = Buffer.from(`--${boundary}`), bytes = req.body as Buffer;
-    let start = bytes.indexOf(marker), avatar: Buffer | undefined, mime = '';
-    while (start >= 0) {
-      const headEnd = bytes.indexOf(Buffer.from('\r\n\r\n'), start), next = bytes.indexOf(marker, start + marker.length);
-      if (headEnd < 0 || next < 0) break;
-      const head = bytes.subarray(start + marker.length, headEnd).toString('utf8');
-      if (/name="file"/.test(head)) { avatar = bytes.subarray(headEnd + 4, next - 2); mime = head.match(/content-type:\s*([^\r\n]+)/i)?.[1]?.trim() ?? ''; break; }
-      start = next;
-    }
-    if (!avatar) throw new ApiError(400, '未收到头像文件');
-    validateAvatar(avatar, mime);
-    Object.assign(store.bot(cat.id), { avatarData: avatar.toString('base64'), avatarMime: mime, avatarUpdated: Date.now() });
+    const { bytes, mime } = parseAvatarUpload(req);
+    Object.assign(store.bot(cat.id), { avatarData: bytes.toString('base64'), avatarMime: mime, avatarUpdated: Date.now() });
     store.save(); res.json({ avatar: 'custom', avatar_seed: bridge.botItem(cat).avatar_seed });
   });
   router.delete('/bots/:name/avatar', async (req, res) => {
