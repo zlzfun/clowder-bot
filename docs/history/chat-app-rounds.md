@@ -299,6 +299,15 @@
 
 **前端与说明页**：已完成并合入（第 66 项，`5fb40e80`）：由本机 Claude Code（`claude-opus-5-5`，xhigh）实现。更新 `showcase/index.html`、`showcase/tour.css`、`scripts/showcase-shots.mjs` 与 `tests/tour.test.ts`，在隔离示例环境重拍 22 组共 44 张亮暗截图。经过 Codex（`gpt-6-astra`，xhigh）只读检视，2 条问题全部修正（非 macOS 下微信状态断言兼容、事项记录时间戳单调性）。全量测试通过。
 
+<a id="round-29"></a>
+### 第 29 轮 · 接入 OpenCode 与失效模型一键恢复（2026-11-30）
+
+**内容**：推进待办 `T-10` 并完成 `T-15`。逐一核验固定提交 `fe632f8f` 的本机运行时接口，打通本机已安装的 OpenCode（使「狸花猫」与「金渐层」可直接按模板领养，将可原样领养的猫从 3 只扩至 5 只；核清 DSH 仅限 Windows 加托管凭据、AGY 要求托管 Google 账号、Pi 为 ACP 且未装、Antigravity 已在上游退役），并为显式旧模型失效（`model_not_found`）的猫补齐聊天内一键恢复。
+
+**后端（适配层）**：已完成并合入（`caed9066`）：`BotBridge.runtimes()` 合并未打补丁 `GET /api/first-run/available-clients` 的 `opencode` 检测结果；`BotBridge.createOpencodeTemplateCat()` 组合未打补丁 `POST /api/cats`（含 `Computer.guard` 内重名复核与幂等请求载荷缓存）支持按模板创建 OpenCode 猫；`PUT /xbot-api/bots/:name/agent` 支持 `{ resetDefaults: true }` 将显式模型覆盖重置回本机 Agent 默认；失败消息在发言猫为带显式模型的本机 Agent 猫时附带 `ended.resetAgent: { bot }`。详见 [接口范围](../xbot-api.md) 与 [猫猫模板接口](../cat-templates-api.md)。
+
+**前端**：已完成并合入（第 65 项，`235d4ea3`）：由本机 Claude Code（`claude-opus-5-5`，xhigh）实现。`chat-cards*` 在带 `resetAgent` 的失败回复下渲染「改回默认设置」（重置途中跨重绘保持禁用态，重置成功后刷新列表、资料与当前对话并自动收起按钮）；孟加拉猫原因文案同步为「Antigravity 已停用」。经过 Codex（`gpt-6-astra`，xhigh）只读检视，4 条问题全部修正。全量 1014 项测试（1010 通过，4 项按原因跳过）通过。
+
 ## 部署记录
 
 部署的做法在 [验证环境与部署](../operations.md)。第 17、18 轮的部署、2026-11-26 日常实例换引擎和 2026-11-27 部署「同一时间只有一只猫」只写在上面各轮自己的记录里，换引擎的经过另见 [上游维护记录](upstream-records.md)。
