@@ -39,7 +39,7 @@ export function createApp(options: { dataFile?: string; native?: NativeTransport
     if (req.headers['sec-fetch-site'] === 'cross-site' || (req.headers.origin && !origins.has(req.headers.origin))) return res.status(403).json({ error: '拒绝未授权来源访问本地服务' });
     if (!/^\/(?:xbot-api|api|native-api)(?:\/|$)/.test(req.path)) return next();
     const hasBody = Number(req.headers['content-length'] ?? 0) > 0 || !!req.headers['transfer-encoding'];
-    const avatar = req.method === 'POST' && /^\/xbot-api\/bots\/[^/]+\/avatar$/.test(req.path) && req.is('multipart/form-data');
+    const avatar = req.method === 'POST' && /^\/xbot-api\/(?:bots\/[^/]+|owner)\/avatar$/.test(req.path) && req.is('multipart/form-data');
     const file = req.method === 'POST' && /^\/xbot-api\/(bots|groups)\/[^/]+\/files$/.test(req.path) && req.is('application/octet-stream');
     if (hasBody && !req.is('application/json') && !avatar && !file) return res.status(415).json({ error: '请求必须为 application/json' });
     res.setHeader('Cache-Control', 'no-store'); next();

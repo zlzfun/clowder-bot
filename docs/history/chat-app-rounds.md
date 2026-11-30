@@ -335,6 +335,15 @@
 
 **前端**：已完成并合入（第 69 项，`5fe7c5dd`）：由本机 Claude Code（`claude-opus-5-5`，xhigh）实现。`chat-panel*` 在并列模式下用指针点开顶栏身份按钮后记录 6px 原地再点坐标并在捕获阶段关闭面板，拉窄切换为抽屉前为遮罩加 `pb-instant` 抑制多余淡入；`profile*` 用 `.pf-who` 保证引号内猫名不断成两行且长名不溢出，跨猫切换重读期间保持显示禁用态「正在确认…」而不整行闪烁消失，并在窗口重新获得焦点或标签页恢复可见时重读授权状态（在途读取记 `again` 接力刷新）。经过 Codex（`gpt-6-astra`，xhigh）两轮只读检视，第 1 轮 4 条问题全部修正，第 2 轮零新增问题。全量 1026 项测试（1022 通过，4 项按原因跳过）通过。
 
+<a id="round-33"></a>
+### 第 33 轮 · 自定义使用者头像（2026-11-30）
+
+**内容**：完成待办 `T-13`。在展示层提供使用者自定义头像的上传、读取、更换与恢复默认，并在「设置 › 通用」与侧栏（展开栏、72px 窄条、手机抽屉）打通。
+
+**后端（适配层）**：已完成并合入（`459ef041`）：`ProductStore`（`presentation.json`）向后兼容新增可选的 `ownerAvatarData`、`ownerAvatarMime`、`ownerAvatarUpdated`；`GET /xbot-api/session` 附带 `owner_avatar_url`；新增 `GET`/`POST`/`DELETE /xbot-api/owner/avatar`，与猫头像共用严格的 RFC 7578 结束边界校验、2 MB 上限与 PNG/JPEG/GIF/WebP 魔数检查，响应带 `nosniff` 与沙箱 CSP，保存异常时回滚内存状态。详见 [接口范围](../xbot-api.md)。
+
+**前端**：已完成并合入（第 70 项，`459ef041`）：由本机 Claude Code（`claude-opus-5-5`，xhigh）实现。新增 `owner-avatar.js` 在「设置 › 通用」最上方挂载头像卡片（上传／更换／恢复默认，保持在途焦点与无障碍状态）；`sidebar.js` 的 `ownerFace(url)` 支持展示照片并在加载失败时原地回退小人图标；`app.js` 在会话读取、登录、登出及 401 会话过期时同步清理，并通过 `authGen` 拦截过期前的迟到 401 误退登。经过 Codex（`gpt-6-astra`，xhigh）两轮只读检视，全部修正。全量 1029 项测试（1025 通过，4 项按原因跳过）通过。
+
 ## 部署记录
 
 部署的做法在 [验证环境与部署](../operations.md)。第 17、18 轮的部署、2026-11-26 日常实例换引擎和 2026-11-27 部署「同一时间只有一只猫」只写在上面各轮自己的记录里，换引擎的经过另见 [上游维护记录](upstream-records.md)。

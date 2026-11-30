@@ -73,6 +73,18 @@
 .avatar.owner { color: var(--accent-ink); }
 .avatar.owner .owner-head, .avatar.owner .owner-body { fill: currentColor; }
 .avatar.owner .owner-collar { fill: none; stroke: var(--x-avatar-bg); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+/* The owner's own photo (item 70) fills the same circle: app.css .avatar > img. */
+
+/* 头像 in 设置 → 通用 (owner-avatar.js; item 70): a card of its own, first in
+   the pane, with the owner's face as the sidebar draws it and its buttons at
+   the row's end (app.css .setpage .btn). 主题's card under it says
+   margin-top: 0 in index.html for being first; this card keeps the gap
+   .setsec cards keep (app.css, 22px). While a request is on its way the
+   buttons keep focus and look as a disabled .btn does. */
+.setsec.oa-sec { margin-bottom: 22px; }
+.oa-row .avatar.owner { width: 40px; height: 40px; }
+.oa-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--x-s3); margin-left: auto; }
+.setpage .oa-acts .btn[aria-disabled="true"] { opacity: .5; cursor: default; }
 
 /* 我's menu: right above the face, left edges aligned, inside the sidebar's
    column; the owner's name and this computer head it (not a control). */

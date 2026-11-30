@@ -71,7 +71,7 @@
 | 「提醒我」走引擎的定时 | 原生 | 用成员级的 `cliConfigArgs` 关掉 Claude Code 自带的云端定时；只对新建或换过 Agent 的猫生效 | 部署级开关未见；让某个工具常显的机制已有但没启用 [9] | U-09 |
 | 本机 Agent 的发现、换 Agent、模型与推理强度、失效模型恢复 | 原生 | `/api/cats/native-runtimes`、`/api/first-run/available-clients`（补齐 OpenCode）、`/api/cats/runtime-models`；显式旧模型失效时聊天内一键重置回本机默认 | 已有 | 保持 |
 | 改名、职责、删除、复制、导入导出 | 原生 | `/api/cats` | 已有 | 保持 |
-| 头像、分组、置顶 | 自有 | `presentation.json` | — | — |
+| 猫与使用者头像、分组、置顶 | 自有 | `presentation.json`（含使用者自定义头像上传与恢复默认） | — | — |
 | 每只猫自己的颜色 | 原生 | 成员的 `color` | 已有 | 保持 |
 
 ### 对话

@@ -60,6 +60,9 @@
     knownNotes: null,
     owner: "",
     ownerName: "",
+    // The owner's own photo as the session last said it (owner_avatar_url; "" for
+    // the drawn person): the sidebar's face and 设置 → 通用's 头像 (item 70).
+    ownerAvatarUrl: "",
     listSig: "",
     // The drawer tab last chosen; each kind of chat shows its own tabs
     // (profile-rules.js tabFor maps it, and the retired names, to one of them).
@@ -112,6 +115,9 @@
   systemTheme.addEventListener("change", () => { if (themeMode === "system") applyTheme("system"); });
 
   let authenticated = false;
+  // Moves on each time a session ends (showLogin, forgetOwner): a request sent
+  // before then belongs to that session, not to the next sign-in (item 70).
+  let authGen = 0;
 
   function zhError(msg) {
     msg = String(msg || "").trim();
@@ -455,6 +461,12 @@
     }
     authenticated = false;
     notify.reset(); // nothing read before signing out notifies afterwards (chat-notify.js)
+    authGen++;
+    // As in forgetOwner: the photo goes with the session, and an answer about it
+    // still on its way is not drawn over the next sign-in's (item 70).
+    state.ownerAvatarUrl = "";
+    ownerAvatar.reset();
+    renderMe();
     closeSettings(false);
     closeModal();
     closePops();
@@ -959,6 +971,7 @@
   // (chat-notify.js); both init() near the end, after live.init.
   const cards = window.ClowderCards;
   const notify = window.ClowderNotify;
+  const ownerAvatar = window.ClowderOwnerAvatar;
   // 活起来 (chat-presence.js): 正在输入… in the header and on the sidebar row,
   // each cat's own colour, the seen paw and the panels' exits; init() near the end.
   const presence = window.ClowderPresence;
@@ -4146,15 +4159,20 @@
     paintStatus();
   }
 
-  // The owner at the bottom of the sidebar: their own face (a person of ours,
-  // sidebar.js; never one of the cats), and their name heading 我's menu,
-  // over this computer's name (#me-device, devices.js paintFoot).
+  // The owner at the bottom of the sidebar: their own face (their photo, or a
+  // person of ours, sidebar.js; never one of the cats), and their name heading
+  // 我's menu, over this computer's name (#me-device, devices.js paintFoot).
+  // The face is drawn again only when the photo changes, so it never flickers;
+  // 设置 → 通用's 头像 follows the same photo (owner-avatar.js, item 70).
   function renderMe() {
     // owner_name, never the raw id: on Windows the id carries the account SID (#210).
     const name = state.ownerName.trim();
     const slot = $("me-avatar");
-    if (!slot.querySelector(".avatar.owner")) slot.replaceChildren(window.ClowderSidebar.ownerFace());
+    const url = state.ownerAvatarUrl;
+    const face = slot.querySelector(".avatar.owner");
+    if (!face || (face.getAttribute("data-photo") || "") !== url) slot.replaceChildren(window.ClowderSidebar.ownerFace(url));
     $("me-name").textContent = name || "我";
+    ownerAvatar.paint();
   }
 
   async function markNotesRead(notes) {
@@ -6906,6 +6924,7 @@
       state.owner = data.owner || "";
       state.ownerName = data.owner_name || "";
       const session = await api("/xbot-api/session");
+      state.ownerAvatarUrl = ownerAvatar.urlOf(session.owner_avatar_url);
       state.version = session.version || "";
       state.tip = session.tip || "";
       state.app = !!session.app;
@@ -6925,6 +6944,11 @@
     state.sel = null;
     state.knownNotes = null;
     state.listSig = "";
+    // The photo goes with the owner; an answer about it still on its way is dropped (item 70).
+    authGen++;
+    state.ownerAvatarUrl = "";
+    ownerAvatar.reset();
+    renderMe();
     try { sessionStorage.removeItem("xbot-selected-bot"); } catch (e) {}
   }
   const SIDE = { min: 240, max: 360, def: 280, snap: 200, rail: 72 };
@@ -7830,6 +7854,31 @@
     // Which messages are the newest page's: a card on an earlier one is asked about by ID (chat-history.js).
     latest: () => chatHistory.latest(),
   });
+  // 头像 in 设置 → 通用 (owner-avatar.js, item 70): the owner's photo, kept by
+  // the server; what it answers is drawn here (renderMe) and there at once.
+  // Its requests follow apiFetch's rules, but one sent before the session
+  // ended (authGen moved on) answers to no one: a 401 from the old session
+  // never signs the next sign-in out, and nothing is said (owner-avatar.js
+  // drops the answer too).
+  ownerAvatar.init({
+    url: () => state.ownerAvatarUrl,
+    changed: (url) => { state.ownerAvatarUrl = url; renderMe(); },
+    fetch: async (path, opt) => {
+      const gen = authGen;
+      let res = null;
+      try { res = await fetch(path, opt); } catch (e) {}
+      if (gen !== authGen) throw new Error("signed out meanwhile");
+      if (!res) throw new Error("连不上 clowder-bot");
+      if (res.status === 401 && authenticated) showLogin(true);
+      if (res.status >= 500) {
+        const err = new Error("服务出了点问题，请稍后再试。");
+        err.status = res.status;
+        throw err;
+      }
+      return res;
+    },
+    explain: (e) => visibleError(e),
+  });
   // Desktop notifications (chat-notify.js), from the status polled above: a
   // click focuses the tab and opens that chat (and finds a request's card).
   notify.init({
@@ -8120,6 +8169,7 @@
     booted = true;
     state.owner = (data && data.owner) || "";
     state.ownerName = (data && data.owner_name) || "";
+    state.ownerAvatarUrl = ownerAvatar.urlOf(data && data.owner_avatar_url);
     state.version = (data && data.version) || "";
     state.tip = (data && data.tip) || "";
     state.app = !!data.app;

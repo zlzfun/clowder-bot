@@ -42,7 +42,6 @@
 - **T-10** 其余三张猫脸的 Agent 接入：OpenCode（狸花猫、金渐层）已在第 29 轮打通并实测；剩下暹罗猫（AGY，上游要求托管 Google 账号，不支持 `native_tool`）、小鲸鱼（DSH，上游仅在 Windows 探测且需 `dsh-setup` 托管凭据）、孟加拉猫（Antigravity 在上游已退役，现如实显示「Antigravity 已停用」，是否改绑其他本机 Agent 待使用者定）；Pi 为 ACP 载体且本机未装。——出处：history/chat-app-rounds.md「第 9 轮」「第 29 轮」；xbot-api.md「开箱即用」；cat-templates-design.md「模型、effort 与猫种」
 - **T-11** 新建猫猫：服务端对一张脸只给一个 Agent，同一品种别的变体不出现；`faces[]` 不带颜色，卡片没有按猫上色，Agent 标记不用各家标志；一个 Agent 都没有时服务端那句话提到了此刻用不了的「自定义」（留着没改）；头像库只有八张，画不出的脸不出现。——出处：xbot-frontend.md 第 35、37、44 项
 - **T-12** 「新建」弹层的版式毛边：手机上换到领不了的猫时名字和按钮往下移；左栏与面板不等高（复核时允许）；名字上方多一行空；领不了的那组七只以上折行。（归类是推断）——出处：xbot-frontend.md 第 44、45 项
-- **T-13** 使用者的头像不能自己上传更换。（归类是推断）——出处：history/chat-app-rounds.md「第 12 轮」
 - **T-14** 群聊删除后界面里没有找回入口，聊天记录由引擎保留。（归类是推断）——出处：xbot-frontend.md 第 31 项
 
 ### 文件与任务
