@@ -51,21 +51,23 @@
 - 上游靠自己的 `.gitignore` 把 `private/` 排除在 Git 之外，偏好仓库里没有上游的文件，所以 `runtime:prepare` 在仓库自己的 `.git/info/exclude` 里写入同一条规则：给这个仓库做 `git add .` 式的备份时不会把敏感偏好提交进去。
 - 没有配置 `origin`。敏感偏好（猫标为 sensitive 的，实测的那条就是）可以保存；公开偏好的发布会失败并回到待确认，聊天里如实显示没有成功。要不要给它配一个本地裸仓库作 `origin` 由使用者决定，绝不能指向 Clowder AI 的公开仓库（上游 F221 明确公开偏好只属于私有的 home 仓库）。
 
-2026-11-11 在隔离运行时上验证：按新布局重建后，同意一条真实的偏好提议返回已落实，`GET /xbot-api/memory/taste` 读到该条，文件在 `taste-home/private/taste/`；随后改动锁文件强制重建，文件还是同一个（inode 未变），重启后仍能读到；`verify:upstream` 通过。现有实例要等下一次 `runtime:prepare`（需要先停运行时，约五分钟）后才接上。
+2026-11-11 在隔离运行时上验证：按新布局重建后，同意一条真实的偏好提议返回已落实，`GET /xbot-api/memory/taste` 读到该条，文件在 `taste-home/private/taste/`；随后改动锁文件强制重建，文件还是同一个（inode 未变），重启后仍能读到；`verify:upstream` 通过。日常实例已于 2026-11-13 按新布局重建，`/xbot-api/memory/taste` 为 `ready`；为另一个构建目录执行 `runtime:prepare` 可在原运行时照常运行期间进行（机器空闲时约 51 秒，仅高负载时约 5 分钟），详见「更新流程」。
 
 仍然登记为上游需求：私有偏好应当和 Profile 一样放在数据目录，或提供受支持的定位方式，而不是依赖运行目录的 Git 布局。
 
 ## 差异台账
 
+当前共保留 **5 个外置补丁**（`P001`–`P004`、`P006`，在 `P005` 于第 30 轮按 T-41 退出后），涉及 **33 个不重复上游文件**（36 处补丁文件变更；其中 `invoke-single-cat.ts`、`ClaudeSdkAgentService.ts`、`bot-background-delegation.ts` 各被两个补丁共同触及）。
+
 | 编号 | 改动位置 | 原因/影响 | 退出条件 |
 | --- | --- | --- | --- |
-| P001 | `patches/0001-thread-participant-policy.patch` | 原生 preferredCats 只是路由偏好。Bot 群聊需要显式执行成员。给 invokeSingleCat 入口加默认关闭的检查；Bot 开启后名单缺失/读取失败/非成员均拒绝，provider/session 尚未启动。新增 helper，加一处原生入口检查，共 2 文件。 | 上游提供覆盖直接、排队、A2A 的正式成员准入扩展点后，迁到该接口并删除补丁。 |
-| P002 | `patches/0002-background-delegation-policy.patch` | 原生 L0 编译后追加部署级后台委派约束，覆盖缓存命中和文件输出；默认关闭，Bot 开启。主会话接待、长任务由原生后台子代理执行，不创建新协调 Agent。共 2 文件。2026-11-26 起不追加到上游新增的 `scoped-member` 投影（插件驱动的受限成员会话），那条路径保持上游原样。 | 上游正式支持部署级主会话指令扩展后迁移。 |
-| P003 | `patches/0003-background-output-checkpoint.patch` | Claude SDK 每轮 result 发出类型化输出检查点，route-serial 刷新尾部草稿，不发 done、不终止有子任务的 query。带 parent_tool_use_id 的子执行事件只保留原始审计，不污染主会话文本/状态。沿用原生投影和存储，共 3 文件。 | 上游支持多轮长驻 invocation 的答复检查点和子执行输出隔离后删除。 |
-| P004 | `patches/0004-task-background-control.patch` | 原生 Task 与 SDK attempt 绑定、精确停止/恢复、原生交接与子树边界（含「按发起时的分配授权重放」）、宿主 MCP 凭据传递、群聊输出检查点。Bot 开启 Task 控制开关。2026-11-26 随固定提交升级退掉三处，都是上游已经原生做到的：队列里「绑定当前回合的追问越过下一轮工作」及其测试、启动顺序的调整、前驱交接消息的 WATCH。不作用于插件成员会话。共 22 文件。 | 上游正式具备 Task 到 provider 子执行的生命周期接口及等价停止/交接证明后，逐项删除补丁。 |
+| P001 | `patches/0001-thread-participant-policy.patch` | 开关 `CAT_CAFE_ENFORCE_THREAD_PARTICIPANTS=1`（默认关闭）。原生 `preferredCats` 只是路由偏好；Bot 群聊需要显式执行成员。在 `invokeSingleCat` 入口拒绝名单缺失、读取失败或非成员（provider/session 尚未启动）。共 2 文件。 | 上游提供覆盖直接、排队、A2A 的正式成员准入扩展点后，迁到该接口并删除补丁。 |
+| P002 | `patches/0002-background-delegation-policy.patch` | 开关 `CAT_CAFE_BOT_BACKGROUND_DELEGATION=1`（默认关闭）。原生 L0 编译后追加部署级后台委派约束（`<bot_background_delegation>`），覆盖缓存命中和文件输出；主会话接待、长任务由原生后台子代理执行，不创建新协调 Agent。2026-11-26 起不追加到上游新增的 `scoped-member` 投影（插件受限成员会话），该路径保持上游原样。共 2 文件（与 P004 共改 `bot-background-delegation.ts`）。 | 上游 F237 Custom User Hooks 或正式的部署级主会话指令扩展点落地后迁移（实证评估见下节「P002 退出路径实证评估」）。 |
+| P003 | `patches/0003-background-output-checkpoint.patch` | 与 P002 共用开关 `CAT_CAFE_BOT_BACKGROUND_DELEGATION=1`。Claude SDK 每轮 `result` 发出类型化输出检查点（`outputCheckpoint: 'turn_complete'`），`route-serial` 刷新尾部草稿，不发 `done`、不终止有子任务的 `query`。带 `parent_tool_use_id` 的子执行事件只保留原始审计，不污染主会话文本/状态。沿用原生投影和存储，共 3 文件。 | 上游支持多轮长驻 invocation 的答复检查点和子执行输出隔离后删除。 |
+| P004 | `patches/0004-task-background-control.patch` | 开关 `CAT_CAFE_BOT_TASK_CONTROL=1`（其中的 `<bot_native_tasks>` 指令段同时受 `CAT_CAFE_BOT_BACKGROUND_DELEGATION=1` 门控）。原生 Task 与 SDK attempt 绑定、精确停止/恢复、原生交接与子树边界（含「按发起时的分配授权重放」）、宿主 MCP 凭据传递、群聊输出检查点；另含 `callback-thread-cats-routes.ts`（`get_thread_cats` 只读 `memberProfiles` 画像投影）与 `callback-ordinary-task-update.ts`（交接调用对其刚创建且 `ownerRevision=0`、未经交接的自有独立 Task 的更新例外）。`packages/api/src/index.ts` 仍构造 `TaskBackgroundRuntime`、接入 `OrdinaryTaskHandoffService` 并注册 `/api/tasks/:id/background-control`（`task-background-routes.ts`）。2026-11-26 随 `fe632f8f` 升级退掉 3 处上游已原生实现的部分：队列追加越过 `next_work` 及其测试、启动插件顺序调整、前驱交接消息 WATCH（连同 P006 退掉的 1 处启动插件顺序调整，累计已退 4 处）。不作用于插件成员会话。共 22 文件。 | 上游正式具备 Task 到 provider 子执行的生命周期接口及等价停止/交接证明后，逐项删除补丁。 |
 | P005 | 已退出（原 `patches/0005-cat-templates.patch`） | 2026-11-30 按 T-41 退出并删除补丁。模板库与创建预约迁入 Bot 展示存储 `cat-templates.json`（首次读取非破坏性导入旧 `.cat-cafe/bot-cat-templates.json`），默认种子来自未打补丁 `GET /api/cat-templates` + `faceTools`，`catConfig` 创建统一经 `BotBridge.createTemplateCat` 组合未打补丁 `POST /api/cats`（仅目录已有时传 `breedId`，否则省略并传 `color`）。 | 已退出。 |
 | A001 | `server/native/`、`server/xbot/` | Bot 名称/单聊/群聊/显示回执映射原生概念。无自研上下文、队列或 A2A。 | 将来官方插件可提供同等 HTTP/事件扩展时，替换宿主连接。 |
-| P006 | `patches/0006-bot-schedules.patch` | 由 `CAT_CAFE_BOT_SCHEDULES=1` 启用：schedule 列表补充 reminder 归属、正文、版本与调度器就绪状态；owner 创建接受 UUID 并在原生定义表及审计事务去重；Bot 一次任务结束/错过后保留 disabled 定义和线程账本，拒绝恢复过期计划；通过原生原子 private input 投递完整任务正文。未新增调度器或存储。原先还把可选插件的激活挪到调度器启动之后，2026-11-26 退掉：上游已把插件激活移出启动路径。共 7 文件。 | 上游提供同等字段、幂等、历史保留、正文投递后删除。 |
+| P006 | `patches/0006-bot-schedules.patch` | 开关 `CAT_CAFE_BOT_SCHEDULES=1`：schedule 列表补充 reminder 归属、正文、版本与 `botSchedulerReady`；owner 创建接受 UUID 并在原生定义表及审计事务去重；Bot 一次任务结束/错过后保留 disabled 定义和线程账本，拒绝恢复过期计划；通过原生原子 `privateContent` 投递完整任务正文。未新增调度器或存储。原先还把可选插件激活挪到调度器启动之后，2026-11-26 退掉 1 处（上游已把插件激活移出启动路径；与 P004 的 3 处合计退掉 4 处）。共 7 文件。 | 上游提供同等字段、幂等、历史保留、正文投递后删除。 |
 | A002 | `server/product-store.ts` | 只保存 UI 元数据和原生引用；单进程原子写。 | 官方插件提供产品配置持久化时替换此存储。 |
 | D001 | `scripts/start-runtime.mjs`、`scripts/prepare-upstream.mjs` | 独立配置/数据/workspace/Redis/API/指标端口、专属 cookie/userId；用上游 bootstrap 生成 MCP。避免与用户现有 Clowder 实例串线。构建目录是数据目录里偏好仓库的链接工作树（见「偏好仓库」），数据默认在检出之外（见「数据位置」）。 | 官方嵌入部署或插件生命周期接管时移除本启动器。 |
 | A003 | `server/native/apps.ts`、`server/xbot/apps.ts` | 应用（2026-11-26；2026-11-28 T-39 在 `fe632f8f` 重核）：把上游的外部 MCP 登记（安装、探活、改密钥、全局与按猫开关、删除）和官方插件 `official.wechat-visible-reader` 的启停、授权操作及 `plugin_operation_changed` 订阅（`/xbot-api/apps/events`）呈现为「自定义应用」和「微信」。不保存状态与密钥，只在 A002 里保存自定义应用的显示名。上游对安装请求不做校验，校验在适配层；插件操作前先调上游的重置路由，绕开下面「应用依赖的上游行为」里记的缺陷。见 [应用：第一版接口](apps-api.md)。 | 上游修复操作状态的缺陷后去掉动作前的重置；上游让插件的 MCP（含子目录会话与按猫禁用持久化）与技能在 `clowder-bot` 部署下完整生效后，再评估是否以插件包承载（任意用户自填 stdio/HTTP 外部 MCP 仍需能力登记表）。 |
@@ -74,16 +76,46 @@
 
 P001 是执行策略，不是文件系统、记忆库的多租户 ACL。这里只支持本机单用户产品。上游所有高级执行面并未被 Bot 代理公开；未来新增通道必须验证仍经过该准入入口。
 
+### P002 退出路径实证评估（T-37，2026-11-30）
+
+对照根目录 [AGENTS.md](../AGENTS.md)（「外置补丁、生成运行时构建里的改动、monkey patch、hook、注入策略提示词和重复存储，都不能作为绕过上游边界的漏洞」）与固定提交 `fe632f8f` 上游源码逐项实证三条候选路径（可重复校验见 `tests/p002-evaluation.test.ts`）：
+
+1. **候选 A — F129 Pack（`defaults.yaml` / `guardrails.yaml`）**：**不可行**。
+   - **长度与 Schema 门禁**：`packages/shared/src/schemas/pack.ts` 对 `guardrails.yaml` 的 `rule` 与 `defaults.yaml` 的 `behavior` 均强制 `boundedString(500)`（且数组上限 `.max(50)`）；`patches/0002-background-delegation-policy.patch` 的 `<bot_background_delegation>` 单独即达 **2,982 字符**（叠加 P004 的 `<bot_native_tasks>` 后更长），未切碎时直接被 `PackDefaultsSchema` 与 `PackGuardrailsSchema` 拒绝。
+   - **语义与单包槽位限制**：F129 AC-A8 明确禁止在 `workflows`/`guardrails` 写入任意指令文本，而 `defaults.yaml` 会编译为 `## [Pack: ...] 默认行为（用户可覆盖）`（`PackCompiler.ts`），并非部署级强制编排约束。同时上游 Phase A 加载器（`getActivePackBlocks.ts`）只加载目录列表中的第一个包（U-07），该唯一槽位已被 `server/native/chat-pack.ts` 的 `clowder-bot-chat` 占用。
+   - **投递作用域与时机不匹配**：`PackScopeSchema` 仅支持 `all-cats | specific-breeds`，没有「仅主会话、排除 `scoped-member`」以及 `CAT_CAFE_BOT_BACKGROUND_DELEGATION=1` 开关；且当 `hasNativeL0=true` 时，Pack 块经 `buildStaticIdentityPackOnly` 走用户提示词前缀（`staticIdentity`）而非原生 L0（`--system-prompt-file` / `-c developer_instructions`）。按 `invoke-single-cat.ts` 判定，前缀未变且未触发冷续接或压缩重注的温续接回合会跳过 `staticIdentity`（只在内容/会话坐标变化、压缩后或冷续接时重注），而 `P002` 直接附着在每轮下发的原生 L0 上。
+2. **候选 B — `cat-cafe-skills/refs/shared-rules.local.md`**：**违反边界且缺少门控，不可作为替代**。
+   - `governance-l0.ts` 与 `l0-dependency-signature.ts` 将 `cat-cafe-skills/refs/shared-rules.local.md` 解析在**生成的运行时构建目录**内（`.runtime/clowder-ai-<提交>-5p/cat-cafe-skills/refs/shared-rules.local.md`，被上游 `.gitignore` `*.local.md` 忽略）。按 `AGENTS.md`，向生成构建目录写入注入策略文件属于明确禁止的绕行做法。
+   - `governance-l0.ts` 只要检测到该文件就会无条件以 `### 本地治理覆盖（shared-rules.local.md）` 拼入所有 `owner` 运行的治理 L0，无法按 `CAT_CAFE_BOT_BACKGROUND_DELEGATION=1` 开关隔离。
+   - `P002` 与共享同一开关的 `P003`（检查点与子执行过滤）以及在 `bot-background-delegation.ts` 中追加 `<bot_native_tasks>` 的 `P004` 配套工作，后两者尚无上游替代。
+3. **候选 C — F237 `prompt-injection.ts` 与 `PipelinePromptBuilder.ts`**：**尚未提供可用扩展点**。
+   - `prompt-template-loader.ts` 的 `TEMPLATE_FILES` 注册表共 **48 项**，其中仅 3 项允许写 `.local` 覆盖（S6 `workflow-triggers.local.yaml`、S13 `mcp-tools.local.md`、C1 `c1-mcp-callback.local.md`），其余 45 项 `allowLocalOverride: false` 一律返回 `403`，未在注册表内的非模板/自定义 ID（含 hook 段）则返回 `404`（`Segment ... is not template-backed`）；`PipelinePromptBuilder.ts` 固定扫描内置 `assets/prompt-hooks/`。
+   - `docs/features/F237-prompt-injection-visibility.md` 仍将 **Custom User Hooks** 列在 `Future Work`（且 Phase 2 本身标记为 `PROPOSAL`）。
+
+**结论**：`P002` 不能通过写入 `.runtime/.../shared-rules.local.md` 或塞入 F129 Pack 假装退出；在 F237 Custom User Hooks 或上游正式的部署级主会话指令扩展点落地前，`P002` 必须继续作为显式、受 `CAT_CAFE_BOT_BACKGROUND_DELEGATION=1` 门控并排除 `scoped-member` 的跟踪补丁，与 `P003`、`P004` 共同保留。
+
+**5 个现存补丁审计总览（2026-11-30，`fe632f8f`）**：
+
+| 编号 | 环境变量开关 | 文件数 | 上游缺口与耦合 | 退出前提 |
+| --- | --- | --- | --- | --- |
+| `P001` | `CAT_CAFE_ENFORCE_THREAD_PARTICIPANTS=1` | 2 | 上游 `preferredCats` 为软偏好，`thread-participant-admission.ts` 仅登记不拦截。 | 上游提供覆盖直接、排队、A2A 的成员准入强制点。 |
+| `P002` | `CAT_CAFE_BOT_BACKGROUND_DELEGATION=1` | 2 | 上游无独立于生成目录/Pack 之外的部署级主会话 L0 扩展点；排除 `scoped-member`。 | 上游 F237 Custom User Hooks 或正式部署级主会话扩展点。 |
+| `P003` | `CAT_CAFE_BOT_BACKGROUND_DELEGATION=1` | 3 | 与 P002 共用开关；Claude SDK 缺每轮 `result` 检查点及 `parent_tool_use_id` 过滤。 | 上游原生支持长驻 invocation 检查点与 Claude 子执行隔离。 |
+| `P004` | `CAT_CAFE_BOT_TASK_CONTROL=1`（`<bot_native_tasks>` 亦要求 P002 开关） | 22 | Task 到 SDK 子执行绑定、精确停/恢、树交接边界、只读 `memberProfiles`、自建独立 Task 更新例外。 | 上游提供 Task↔provider 子执行生命周期接口与等价能力。 |
+| `P006` | `CAT_CAFE_BOT_SCHEDULES=1` | 7 | 列表归属/正文/就绪位、UUID 幂等创建、一次任务历史保留、`privateContent` 全文投递。 | 上游 scheduler/reminder 原生具备等价字段与契约。 |
+
 ## 更新流程
 
-1. 停止 Bot 和本启动器（Ctrl+C）。API 先释放 lease，Redis 再持久化退出。备份 `data/`、`.env` 和当前锁文件；不要删除 SQLite、AOF、transcripts。
-2. 在子模块 fetch 上游，选择明确提交并 detached checkout；同时修改 `upstream.lock.json` 的 commit 和 build（构建目录以提交命名）。不要直接跟踪浮动分支，不跳过上游数据迁移说明。先看清上游的分支：`main` 可能很久不动，更新都在 `next`；固定 `next` 上的提交前确认它的上游 CI 通过，并让使用者知道那不是发布版本。子模块是浅的、不带文件内容的克隆，一次取整个提交在不稳的网络上会断：先取提交和目录树（`--depth 1 --filter=blob:none`），再把缺的文件内容分批取（`git rev-list --objects --missing=print` 列出，每批几百个交给 `git fetch --stdin`）。
-3. 审阅上游 HTTP/Socket.IO、账号、消息生命周期、队列和存储 schema 变化。补丁用三方合并移植（把补丁逐个提交在旧固定提交上，再挑到新提交上），冲突之外，「干净合并」的地方也要看：2026-11-26 那次有两处合并通过却引用了上游已经删掉的变量。逐项核查历史补丁是否已有原生替代；冲突需要先明确上游替代或迁移路径，不通过新增、扩大本地运行时补丁或模糊覆盖继续改变上游行为。纯适配层修改必须保持原生语义。
-4. `npm run runtime:prepare && npm run verify:upstream`。只有生成代码会被替换；数据路径保持不变。
-5. `npm test && npm run verify:frontend && npm run build`，启动专属运行时后 `npm run test:native && npm run smoke`。确有模型环境时加 `BOT_MODEL_SMOKE=1 npm run test:native`。补丁各自的专项测试都跑一遍（`test:background-policy`、`test:background-output`、`test:task-background`（带 `BOT_TASK_TEST_REDIS_URL`）、`test:task-mcp`、`test:cat-templates-native`、`test:schedules-native`、`scripts/test-native-policy.mjs`）。切换已有实例之前，用它数据的副本演练一次：副本用自己的端口，启动环境里不放任何 Agent 的可执行文件，把读出的猫猫、群聊、各对话内容与原实例逐项比较。
+现行换引擎遵循「运行中构建、仅切换时停机」，完整演练与切换记录见 [上游维护记录](history/upstream-records.md#switch-live)（`.runtime/dev/upgrade-engine.sh`）：
+
+1. 在子模块 fetch 上游，选择明确提交并 detached checkout；同时修改 `upstream.lock.json` 的 `commit` 和 `build`（构建目录以提交命名，如 `.runtime/clowder-ai-fe632f8f-5p`）。不要直接跟踪浮动分支，不跳过上游数据迁移说明。先看清上游的分支：`main` 可能很久不动，更新都在 `next`；固定 `next` 上的提交前确认它的上游 CI 通过，并让使用者知道那不是发布版本。子模块是浅的、不带文件内容的克隆，一次取整个提交在不稳的网络上会断：先取提交和目录树（`--depth 1 --filter=blob:none`），再把缺的文件内容分批取（`git rev-list --objects --missing=print` 列出，每批几百个交给 `git fetch --stdin`）。注意：合入新锁文件后、切换日常实例之前不要重启旧实例，否则锁文件已指向未构建的新目录。
+2. 先审阅上游 HTTP/Socket.IO、账号、消息生命周期、队列和存储 schema 变化并移植补丁（`prepare` 会先执行 `git apply --check` 并应用全部补丁，因此须先完成补丁迁移再准备构建）。补丁用三方合并移植（把补丁逐个提交在旧固定提交上，再挑到新提交上），冲突之外，「干净合并」的地方也要看：2026-11-26 那次有两处合并通过却引用了上游已经删掉的变量。逐项核查历史补丁是否已有原生替代；冲突需要先明确上游替代或迁移路径，不通过新增、扩大本地运行时补丁或模糊覆盖继续改变上游行为。纯适配层修改必须保持原生语义。
+3. 在原实例照常运行时准备新构建目录：执行 `npm run runtime:prepare && npm run verify:upstream`（新构建落在锁文件指定的新 `.runtime/clowder-ai-<提交前 8 位>...` 目录，不破坏正在运行的旧构建与数据）。只有生成代码和目标构建目录会被写入，数据路径保持不变。
+4. 在独立工作树（或使用 `npm run build -- --outDir <隔离静态目录>`，避免覆盖日常实例正在读取的 `dist/client`）跑 `npm test && npm run verify:frontend && npm run typecheck`，在独立端口与数据副本上启动候选运行时后跑 `npm run test:native && npm run smoke`（带 `BOT_STATIC_DIR=<隔离静态目录>`）。确有模型环境时加 `BOT_MODEL_SMOKE=1 npm run test:native`。补丁各自的专项测试都跑一遍（`test:background-policy`、`test:background-output`、`test:task-background`（带 `BOT_TASK_TEST_REDIS_URL`）、`test:task-mcp`、`test:cat-templates-native`、`test:schedules-native`、`scripts/test-native-policy.mjs`）。切换已有实例之前，用它数据的副本演练一次：副本用自己的端口，启动环境里不放任何 Agent 的可执行文件，把读出的猫猫、群聊、各对话内容与原实例逐项比较。
+5. 确认没有猫在忙后执行切换（仅此步骤停机）：正常停止旧 Bot 与旧原生运行时（API 先释放 lease，Redis 再持久化退出），将 `~/.clowder-bot`（或 `BOT_DATA_DIR`）完整备份到 `.runtime/backups/`（不要删除 SQLite、AOF、transcripts），随后按需要在生产工作区执行 `npm run build` 并启动新构建对应的原生运行时与 Bot，核对猫猫、群聊及各对话计数。
 6. 复跑受影响的上游测试；更新本台账、测试记录并提交子模块 gitlink、锁文件、补丁和适配层变更。
 
-原生回归示例（从 `.runtime/clowder-ai/packages/api` 执行，使用原生隔离 test HOME）：
+原生回归示例（从当前构建目录 `.runtime/clowder-ai-fe632f8f-5p/packages/api` 执行，使用原生隔离 test HOME）：
 
 ```bash
 node ./scripts/with-test-home.mjs --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=1 \
@@ -93,9 +125,7 @@ node ./scripts/with-test-home.mjs --env CAT_CAFE_DISABLE_SHARED_STATE_PREFLIGHT=
   test/invocation-tracker.test.js
 ```
 
-本轮这组 **140 项通过**。真实原生契约 2 项与 Codex 短回复通过；其中真实队列已证明非成员被拒绝且没有创建其 Provider 会话。成员入口补丁测试 2 项通过，Bot 适配层测试 12 项通过。浏览器完成创建、排队、真实回复和运行面板验收，保留“界面验收”会话。适配层测试还覆盖断连报错、稳定消息引用、引用回复、单成员取消、来源校验与头像行为。测试替身仅位于 `tests/`，生产代码没有替身。
-
-2026-11-26 换到 `fe632f8f` 那一次的完整做法——日常实例照常运行的同时构建新运行时、用数据副本演练、只在切换时停机、怎样回退——记在 [上游维护记录](history/upstream-records.md#switch-live)，那里写明「下次换固定提交照此进行」。它与上面第 1 步「先停止再备份」不一致的地方，以那一次的做法为准；这一节的步骤还没有照它改写（见 [计划与待办](backlog.md)）。
+> 历史记录（`b2c9952f` 初期基准，约 2026-10-31–11-01）：当时上述队列/会话/记忆回归 140 项通过；此后 `fe632f8f`（2026-11-26）全量升级回归结果（补丁相关 114 个上游测试文件 1192/1197 通过、Bot 776/778 通过及各补丁专项全过）见 [上游维护记录](history/upstream-records.md#next-fe632f8f)。测试替身仅位于 `tests/`，生产代码没有替身。
 
 ## 回退与旧数据
 
@@ -174,6 +204,6 @@ cafile=/Users/<你>/.config/node-ca/system-ca.pem
 
 - Git 子模块首次拉取与原生依赖安装较大；需要可访问上游及包仓库。
 - 原生当前为应用级 API，并非稳定的嵌入 SDK。固定提交与契约测试只能降低升级成本，不能保证零冲突更新。
-- 原生默认可选插件初始化在此机器出现告警，具体见 [后端说明](backend-reference.md)。未用 Bot 补丁绕过上游包校验。
+- 原生默认可选插件初始化在此机器出现告警，均不以 Bot 补丁绕过上游包校验：早先 `b2c9952f` 时期的 `collective-connector` 包契约不匹配与 `personal-chrome` 初始化失败记在 [后端说明](backend-reference.md)；2026-11-26 切到 `fe632f8f` 时通过本机 `/opt/homebrew/etc/npmrc` 配置 CA 证书解决了 `dev.clowder.video-analysis`、`official.enterprise-workflow`、`official.wechat-visible-reader` 的 `npm ci` 失败（见上文「插件依赖与证书」），日常实例切换后日志里仅余一条可选插件安装待完成的告警（见 [上游维护记录](history/upstream-records.md#switch-live)）。
 - 本机多 Agent 共享 workspace 与原生记忆环境；没有新增容器、租户隔离或通用投票/奖励系统。
 - 未来插件化仅保留依赖方向与替换点，当前不宣称已实现。

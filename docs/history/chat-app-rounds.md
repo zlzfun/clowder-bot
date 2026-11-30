@@ -344,6 +344,13 @@
 
 **前端**：已完成并合入（第 70 项，`459ef041`）：由本机 Claude Code（`claude-opus-5-5`，xhigh）实现。新增 `owner-avatar.js` 在「设置 › 通用」最上方挂载头像卡片（上传／更换／恢复默认，保持在途焦点与无障碍状态）；`sidebar.js` 的 `ownerFace(url)` 支持展示照片并在加载失败时原地回退小人图标；`app.js` 在会话读取、登录、登出及 401 会话过期时同步清理，并通过 `authGen` 拦截过期前的迟到 401 误退登。经过 Codex（`gpt-6-astra`，xhigh）两轮只读检视，全部修正。全量 1029 项测试（1025 通过，4 项按原因跳过）通过。
 
+<a id="round-34"></a>
+### 第 34 轮 · P002 退出路径核验与全量文档陈旧记录清理（2026-11-30）
+
+**内容**：完成待办 `T-37`（含 5 个历史补丁审计与 P002 候选退出途径验证）与 `W-01` 至 `W-29` 全量文档陈旧记录清理。
+
+**核验与测试**：已完成并合入（`3d2b23cd`）：新增 `tests/p002-evaluation.test.ts` 对照未打补丁上游源码与 schema 逐条验证 P002 三条候选路径：（1）F129 Pack 单条限 500 字符、AC-A8 禁止任意编排指令、`U-07` 单包已被 `clowder-bot-chat` 占用且热续轮不重注 `staticIdentity`；（2）`shared-rules.local.md` 位于构建目录 `.runtime/` 治理段内且无 `CAT_CAFE_BOT_BACKGROUND_DELEGATION=1` 开关，违反 `AGENTS.md` 禁止在生成构建目录注入策略提示词的边界；（3）F237 自定义算子钩子仍在 `Future Work`。据此维持 P002 与同开关的 P003 及 P004 显式跟踪，补齐五补丁完整开关名与差异台账，并逐一订正 `README.md`、`xbot-api.md`、`chat-experience-api.md`、`chat-live-api.md`、`schedules-api.md`、`cat-templates-*.md`、`workspace-ui.md`、`workspaces.md`、`default-files.md`、`frontend-agent-ui.md`、`upstream-maintenance.md`、`operations.md`、`backend-reference.md` 中的全部陈旧记述。经过 Codex（`gpt-6-astra`，xhigh）只读检视，4 条问题全部修正。
+
 ## 部署记录
 
 部署的做法在 [验证环境与部署](../operations.md)。第 17、18 轮的部署、2026-11-26 日常实例换引擎和 2026-11-27 部署「同一时间只有一只猫」只写在上面各轮自己的记录里，换引擎的经过另见 [上游维护记录](upstream-records.md)。

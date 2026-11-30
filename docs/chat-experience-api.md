@@ -1,6 +1,6 @@
-# 聊天体验 1、3、5：适配契约
+# 聊天体验适配契约
 
-首批实现，2026-11-05。Clowder AI 机制、子模块、补丁及固定版本保持不变。复用附件分支 `1893f70c` 的 Bot 文件适配和前端，不引入 P006／P007 或修改启动策略。验证范围见[实施记录](history/chat-files-collaboration-memory.md#首批实施)。
+更新日期：2026-11-30（首批实现于 2026-11-05；当前引擎基线固定版本 `fe632f8f`）。复用附件分支 `1893f70c` 的 Bot 文件适配和前端，未导入该分支的 `0006-task-assignment-history.patch` 与 `0007-default-file-policy.patch`（与本仓库定时补丁 P006 `patches/0006-bot-schedules.patch` 不是同一补丁），也不修改启动策略。初始验证范围见[实施记录](history/chat-files-collaboration-memory.md#首批实施)。
 
 ## 文件
 
@@ -43,11 +43,11 @@
 - 现有 `GET /xbot-api/bots/status`（另支持 `/xbot-api/status`）的 bot 项保留旧字段，增加 `thread_id`、`activity`；同时返回 `groups:[{id,thread_id,activity}]`。有当前待审批时 state 为 awaiting；读取不全且没有已证实执行时为 unknown；其他保持 running／queued／idle。仅新消息影响 unread，审批数量独立保留。
 - `POST <scope>/read {expectedThreadId,messageId}` 确认用户实际看到的回复（不限 `latestMessageId`，只单调前进），返回 `{threadId,readMessageId}`；会话变化返回 409，不能确认不属于该会话的消息。GET 不会标已读，后台轮询、隐藏页面、浏览旧消息不能确认最新回复。前端在页面可见、当前会话、最新回复在视野内时直接确认它；当最新回复还没画出或还在视野下方时，改而确认视野里已看到的最新一条猫回复（并在确认非最新一条后重新读取 `/activity` 刷新剩余未读，不在侧栏提前清零），且防旧请求串会话。
 - 源码中的 legacy bot.lastReadMessageId 保留，不迁移成可信已读事实；新读位置按 thread 保存在 `readCursors` 中，只存展示游标，不持久化第二份任务或消息内容。2026-11-30 在固定上游 `fe632f8f` 隔离运行时实测原生已读（`PATCH /api/threads/:id/read {upToMessageId}` + `GET /api/threads` 的 `unreadCount`）：写入本身按 `clowder-bot-owner` 单调持久化并能跨 200 条分页统计（实测 205 条），但原生读侧存在三项硬缺口而暂不能替换 `readCursors`：① 无已读游标的新对话或历史对话一律返回 `unreadCount: 0`（且 `PATCH /read` 无法在首条持久消息前锚定）；② 原生 `unreadCount` 把进行中的 `queued` 流式回复（`PATCH /read` 同步拒绝确认它）、`SILENT`、被显式发言取代的 `stream` 执行行、系统/连接器回执以及猫表情回应都计入未读，导致清不掉的假未读；③ `GET /api/threads` 与 `GET /api/threads/:id` 均不返回 `lastReadMessageId`（`GET /api/threads/:id` 也不含 `unreadCount`），适配层无法对页内消息按可见回复与未读失败项过滤。待上游补齐后再整体迁移。
-- 首批为应用内状态与未读，无系统推送。任务控制继续使用既有能力，不添加／依赖新运行时补丁。
+- 页面打开且在设置中开启「桌面通知」时提供浏览器桌面通知（其他对话的新猫回复或待确认项，不重复提醒）；没有页面关闭后的服务工作线程推送或手机推送。任务的停止、撤销、恢复和传球沿用历史外置补丁 P004（`patches/0004-task-background-control.patch`，开关 `CAT_CAFE_BOT_TASK_CONTROL=1`），未因聊天体验再新增其他运行时补丁。
 
 ## 回复与表情回应
 
-2026-11-13。对某一条消息回复，或回一个表情。上游依据（固定版本 `42017e0c`，未打补丁）：
+2026-11-13。对某一条消息回复，或回一个表情。上游依据（固定版本 `fe632f8f`，未打补丁）：
 
 - 回复是原生能力。`POST /api/messages` 收 `replyTo`（同一会话、未删除、已发布的消息；不合格时原生**不报错、悄悄去掉**），猫在上下文里看到 `[↩ 原作者: 前 60 字]`；猫的回复由原生自动指向触发它的那条消息。原生的路由只看 mentions，不看 `replyTo`。
 - 表情回应原生**没有**：普通对话的消息没有这个字段，没有读写接口，猫读不到，也没有给猫用的工具（只有多人频道 F290 有一套只记人的回应，服务端在仓库之外）。真正的回应（可取消、一人一个、不必叫醒猫、猫边做边回应）登记为上游需求，见[特性与上游的关系](features.md)。
@@ -172,7 +172,7 @@ type ChatBlock =
 
 ## 只读长期记忆
 
-`GET /xbot-api/memory/profile|taste`：
+`GET /xbot-api/memory/profile|taste`（转接原生 `GET /api/memory/profile` 与 `GET /api/memory/taste`）：
 
 ```ts
 {
@@ -184,7 +184,7 @@ type ChatBlock =
 }
 ```
 
-`GET /xbot-api/memory/:kind/:id/source?revision=…` 转接原生来源读取，将 Profile 的来源数组和 Taste 的单一来源坐标统一投影为 `{status:'ready'|'not_recorded'|'unavailable',sources:[{label,occurredAt,canOpen,threadId?,messageId?}]}`。原生没有提供时间时 `occurredAt:null`。版本冲突保持 409，须重读列表后再查看；权限错误保持 401／403；不可读不能显示成“还没有记忆”。
+`GET /xbot-api/memory/:kind/:id/source?revision=…` 转接原生 `GET /api/memory/:kind/:id/source?revision=…` 来源读取，将 Profile 的来源数组和 Taste 的单一来源坐标统一投影为 `{status:'ready'|'not_recorded'|'unavailable',sources:[{label,occurredAt,canOpen,threadId?,messageId?}]}`。原生没有提供时间时 `occurredAt:null`。版本冲突保持 409，须重读列表后再查看；权限错误保持 401／403；不可读不能显示成“还没有记忆”。会话便笺则转接原生 `GET /api/memory?threadId=…` 的会话键值读取。
 
 `GET /xbot-api/memory/matters`（可选 `query`、`cursor`、`limit`）转接原生 F332 `GET /api/memory/matters`（`management: true` 目录），返回：
 

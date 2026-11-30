@@ -70,7 +70,6 @@
 
 ### 引擎、补丁与部署
 
-- **T-37** 五个历史补丁的审计与退出路径（P005 已在第 30 轮退除）。已点到的一处：collab 自带的定时说明被 P004 的进程内代理丢掉，「记为该补丁的问题，不在其上扩展」。各补丁的退出条件见 features.md「补丁」。（归类是推断）2026-11-28 核对：P002 可以评估改走上游受支持的提示词追加途径；其余四个的退出条件上游都还没有（features.md「补丁」）。——出处：README「架构与复用」；upstream-maintenance.md「差异台账」；history/chat-app-rounds.md「实测中发现、暂时绕不过去的事」
 - **T-40** 上游把 `next` 晋升到 `main` 之后，把固定提交从 `fe632f8f` 换到那个晋升点。——出处：history/upstream-records.md「为什么是 `next`」；history/upstream-next-20261126.md「十一」
 
 ## 三、等上游的
@@ -78,7 +77,7 @@
 这一类不在这里展开。每一条要上游补什么、现在怎么顶着、上游到了哪一步，在 [特性与上游的关系](features.md) 第四节（U-01 至 U-29）；五个补丁各自等什么在第三节。这里只留和待办有关的几件事。
 
 - 这些需求先不提给上游（使用者 2026-11-28：「上游的需求先不提给上游」）。所以等上游只能等它自己走到；补丁要退，就得像第 30 轮退 P005 那样在适配层用未打补丁的接口重新组合。
-- 此前标为「暂代而上游已有」的三项均已完成隔离运行时实测：未读游标（原 T-02）在第 31 轮修掉了展示侧的折叠表情计入未读与中间回复已读推进，同时实测确认替换 `readCursors` 仍受阻于上游冷启动未读恒为 0、`isProjectedUnread` 未过滤内部/折叠消息以及读接口不返回 `lastReadMessageId` 三处缺口，已转记为 features.md 的 U-29；搜索（原 T-38）经 2026-11-28 隔离实测确认阻塞于上游 `IndexBuilder` 写死 `'default-user'`（Bot 会话完全不进索引）及时间升序截断，已转记为 U-28；应用不走插件包的前提（原 T-39）经隔离实测确认在 `clowder-bot` 部署下仍成立，微信已接入 `plugin_operation_changed` 事件（第 27 轮）。补丁里只有 P002 待评估，见 T-37。
+- 此前标为「暂代而上游已有」或「可先评估退除」的四项均已完成实测与核验：未读游标（原 T-02，第 31 轮记为 U-29）、搜索（原 T-38，记为 U-28）、应用插件前提（原 T-39，第 27 轮记为 U-10）；P002 候选退出途径（原 T-37，第 34 轮核验 Pack 限长与单包冲突、`shared-rules.local.md` 属构建目录无开关注入、F237 自定义钩子未实装，维持与 P003/P004 显式跟踪并记为 U-16；P004 进程内代理丢失 collab 定时说明的问题照旧记在该补丁名下，不扩展）。
 - 上游写明不做的两处：桌面操作逐步确认已定为不做（第六节）；引擎自己多跑的那几轮还等使用者定（D-10）。
 - 下面这些界面上的限制都在等上游，不要当成 Bot 层的待办去做。括号里是 features.md 的编号。
   - 说话简短对进行中的对话不立即生效；引擎里已有别的包时不生效（U-07）。
@@ -124,69 +123,11 @@
 - **V-26** 使用者报告的「左下『你』那一行右边的深色小数字」没能复现，没有改动；有截图或窗口大小可以再看。——出处：xbot-frontend.md 第 36 项
 - **V-27** 第 15、17 轮没有做 Codex 交叉检视，文档给的理由是没有后端改动（可不算欠账）。——出处：history/chat-app-rounds.md「第 15 轮」「第 17 轮」
 - **V-28** 「定时」页只列提醒模板（`reminder`）的定时，这是 `server/native/schedules.ts` 里的筛选。猫用引擎的定时工具时能选别的模板（上游有 `web-digest` 等）：它会不会真的建出这样的定时、建出来是不是就不出现在「定时」页，没有实测。——出处：schedules-api.md「原生边界」；上游 `packages/mcp-server/src/tools/schedule-tools.ts`
-- **V-29** features.md 的「上游」一栏是读源码得出的，没有运行。动手之前要实测的 T-37 已单列；其余写着「已有」的，在用到时同样要先试。——出处：features.md 开头；history/upstream-status-20261128.md
+- **V-29** features.md 的「上游」一栏是读源码得出的，没有运行。写着「已有」的各项，在用到时同样要先试。——出处：features.md 开头；history/upstream-status-20261128.md
 
 ## 五、文档里要改的
 
-对照 2026-11-28 工作区里的文件核对过，行号是那时的。
-
-### 几份接口文档共有
-
-- **W-01** 固定版本还写旧的：xbot-api.md 第 42、80、90 行、chat-live-api.md 第 7 行、chat-experience-api.md 第 48 行写「固定版本 `42017e0`／`42017e0c`」，cat-templates-design.md 第 18 行写 `42017e0c…` 和当时的运行时目录 `.runtime/clowder-ai-templates`。`upstream.lock.json` 现在是 `fe632f8f`，构建目录是 `.runtime/clowder-ai-fe632f8f`；只有 apps-api.md 写了换引擎后重新核对过（重核见 V-17）。
-- **W-02** 通知的说法过期：chat-experience-api.md 第 44 行「无系统推送」、schedules-api.md 第 48 行「不会后台通知或发手机推送」。第 5 轮起已有可选的桌面通知（workspace-ui.md「状态行与已读」）；手机推送三处一致地没有。定时到点会不会引发桌面通知，哪一份都没写。
-- **W-03** 「没有新增补丁」容易读成不依赖补丁：chat-experience-api.md 第 44 行「不添加／依赖新运行时补丁」、workspaces.md 第 9 行「不因这次功能新增补丁」。任务的停止、撤销、恢复和传球沿用的「已有后台控制适配」是 P004（`patches/0004-task-background-control.patch`，开关 `CAT_CAFE_BOT_TASK_CONTROL=1`）；两份都没写编号，P002–P004 在十一份接口文档里一次也没出现。——依据：upstream-maintenance.md「差异台账」；补丁的文件清单
-- **W-04** 「P006／P007」指的不是本仓库的补丁：chat-experience-api.md 第 3 行、workspaces.md 第 3 行、default-files.md 第 5 行说的是附件分支 `1893f70c` 的 `0006-task-assignment-history.patch`、`0007-default-file-policy.patch`，都没有导入；本仓库的 P006 是 `0006-bot-schedules.patch`。提到时要带文件名。——依据：`patches/` 与该分支那次提交的 `patches/`
-- **W-05** 首行过期：chat-experience-api.md 标题「聊天体验 1、3、5」、首行「首批实现，2026-11-05」，正文已有 2026-11-13 的回应、卡片、确认卡；chat-live-api.md 首行「更新日期：2026-11-11」，正文已有 2026-11-13 和「这台电脑」的内容。
-
-### README.md
-
-- **W-06** 「启动」一节写想细调的（模板、Agent、模型）在「『更多选项』和猫猫资料的高级设置里」。第 9、13 轮之后按模板建猫不再选 Agent，Agent 只在「自定义」里选，「用起来是什么样」一节自己也是按「自定义」写的。（这句是第 9 轮之前的说法，是推断）——依据：history/chat-app-rounds.md「第 9 轮」「第 13 轮」
-- **W-07** README 和 operations.md 说「引擎的八个模板」；history/cat-templates-prototype.md 说上游 `cat-template.json` 是 10 个 breed、20 个 variant 加 `dsh`，「合计 21 个原生种子」（按 `42017e0c`）。口径不同：八是按角色去重后的默认模板（cat-templates-design.md「原生所有权和持久化」的「当前 8 份默认模板」）。写特性时说清指哪一个。（口径不同是推断）
-
-### xbot-api.md
-
-- **W-08** 映射表「定时任务」一行只写「映射原生 reminder 模板及 schedule/tasks」，「群聊」一行写「消息路由保持原生」，都没提补丁。定时列表里的归属与正文、按 UUID 幂等创建、一次任务结束后保留、完整正文投递靠 P006；群里只有成员回答靠 P001。照 AGENTS.md，补丁做的能力不算上游原生。——依据：upstream-maintenance.md「差异台账」；chat-live-api.md「会话行」
-- **W-09** 映射表下一段（第 24 行）把 F306 和审批都放在运行面板。现在大部分确认已经做进聊天，只有 F306 的提问和 F231 的同意还在运行面板。——依据：chat-experience-api.md「等你确认的事」
-- **W-10** 第 96 行「Bot 新建和更新不再接受模型配置」，和 cat-templates-api.md 里 `catConfig.model`／`effort` 可以是 `{mode:'explicit', value}` 字面上相抵。（前一句说的是旧 `/models`、`/providers` 字段，是推断）
-- **W-11** 没写用的是哪条原生路由：历史对话、上下文压缩（映射表），只读记忆（chat-experience-api.md「只读长期记忆」），原生已读游标。
-
-### schedules-api.md
-
-- **W-12** 第 3 行「入口放在每只猫的信息抽屉『任务』中」。2026-11-11 起定时是单独的「定时」页，任务移进「高级」。——依据：workspace-ui.md「入口与布局」；xbot-frontend.md 第 31 项
-- **W-13** 「原生边界」只写「外部补丁」，没有编号，也没逐项说哪些在补丁里。它是 P006（`patches/0006-bot-schedules.patch`，开关 `CAT_CAFE_BOT_SCHEDULES=1`）：列表里的归属、正文、版本与 `botSchedulerReady`，按 UUID 幂等创建，一次任务结束或错过后保留，完整正文投递，都在补丁里。——依据：upstream-maintenance.md「差异台账」P006；补丁的文件清单
-
-### cat-templates-api.md、cat-templates-design.md
-
-- **W-14** 两份把「＋ → 新建猫猫 → 选模板 → 提交 `catConfig`」写成正式流程。2026-11-11 起日常的新建走 `simple`，只调未打补丁的 `POST /api/cats`；带 `catConfig` 的完整创建靠「待退出的历史补丁」P005，两份都没说。入口也从「＋」菜单改成了圆形「新建」直接开弹窗，模板创建在「更多设置」后面。——依据：xbot-api.md「开箱即用」；xbot-frontend.md 第 13、28、43 项
-- **W-15** 小鲸鱼：cat-templates-design.md 第 22 行「只有画像、尚无 runtime 默认值的小鲸鱼」，xbot-api.md 第 37 行「小鲸鱼是 DSH 运行时的猫」。两处不一致，哪一句对没有核对。（可能是上游模板后来变了，是推断）
-- **W-16** cat-templates-api.md「已有猫猫」只说旧人设卡的后台兼容接口保留，没写路由，也没写去留。
-
-### workspace-ui.md
-
-- **W-17** 第 3 行两个链接的文字是旧标题：「项目、文件与聊天任务」「默认文件目录与原生协作」，那两份现在叫「聊天文件适配」「默认文件与兼容范围」。
-- **W-18** 已被后面的条目改掉的界面文字还留着：第 23 行「新建群组」的原版表单（第 28、43 项）；第 28 行「当前对话」标签和「开始新对话后，现在这段会留在这里。」、第 40 行「还没有任务。…」、第 68 行「这个对话还没有便笺。」「便笺只属于这个对话…」、文件页三节的空状态句和卡片上的「成果」（第 46 项去掉或只给读屏）；第 36 行「按原生流程」（第 34 项去掉）；第 69 行群聊「记忆」页（第 31 项起群聊只有「成员、文件」两页）。——依据：xbot-frontend.md 各项
-- **W-19** 「已知限制」末条写搜索跳转「找不到时如实提示，不往前加载」。第 34 项起会往前找，最多 10 页（核对过第 34 项原文）。同一条末尾的「2026-11-11 修正」是历史注记。
-- **W-20** 没有写进来的后来改动：第 46 项对「只有一项失败」时状态行的改写；第 49 项表情回应对已读确认的影响；第 52 项「资料」页置顶下面的「可以用这台电脑」一行。（没更新是推断）
-
-### frontend-agent-ui.md
-
-- **W-21** 整份停在 2026-11-03 的叫法和位置：「本地 Agent」（第 42 项起叫「Agents」）；「N 个 Bot」「Bot 会话」「Bot 单独指定…」（第 34 项改成猫猫）；「执行 Agent」入口和抽屉「配置」（第 31 项搬进「资料 › 高级」，叫「它用什么思考」「模型与画像」）；「已安装」「未安装」组名（第 46 项起只给读屏）；不能选用的原因怎么说（第 34、42 项）；「新建猫猫选 Agent 由模板模块负责」（日常新建走 `quick-create`，按模板建猫不选 Agent）。规范依据、说真话的约束、交互约束几条仍然有效。
-
-### upstream-maintenance.md
-
-- **W-23** 「更新流程」第 1 步还是「停止 Bot 和本启动器…备份 `data/`、`.env` 和当前锁文件」，回归示例从 `.runtime/clowder-ai/packages/api` 执行（那是 `b2c9952f` 时期的构建目录）。现行做法是运行中构建、只在切换时停机、数据在 `~/.clowder-bot`、备份到 `.runtime/backups/`，合入之后切换之前不要重启日常实例；节末已注明「还没有照它改写」。同一节「本轮这组 140 项通过…」是一段没有日期的旧验收记录。——依据：history/upstream-records.md「切换日常实例」
-- **W-24** 「偏好仓库」末尾「现有实例要等下一次 `runtime:prepare`（需要先停运行时，约五分钟）后才接上」。日常实例 2026-11-13 已按新布局重建，偏好库是 `ready`；为另一个构建目录准备构建可以在运行时进行；构建在机器空闲时是 51 秒，「约 5 分钟」是机器很忙时量的。operations.md「部署到日常实例」第 3 步也写「约五分钟」。——依据：history/chat-app-rounds.md「部署记录」；history/upstream-records.md「切换日常实例」
-- **W-25** 「当前已知限制」第三条说可选插件初始化告警「具体见后端说明」。后端说明写的是 collective-connector 包契约不匹配、personal-chrome 初始化失败；「插件依赖与证书」说长期「已启用但失败」的插件是证书的原因；切换记录说切换后只有「一条可选插件安装待完成的告警」。三处是不是同一批插件、现在还剩什么告警，没有对上。——依据：backend-reference.md「本轮验收范围」；history/upstream-records.md「切换日常实例」
-- **W-26** 差异台账 P004 一行不全：补丁还改了 `callback-thread-cats-routes.ts`（`get_thread_cats` 的只读 `memberProfiles`，画像选人）和 `callback-ordinary-task-update.ts`（主 Agent 更新自己刚创建的独立 Task 的例外），台账没列。台账写 P004 退掉了「启动顺序的调整」，但它仍改 `packages/api/src/index.ts`（构造 `TaskBackgroundRuntime`、登记后台任务路由）；「退掉三处」按补丁逐处数是四处，P006 另退一处。——依据：`patches/0004-task-background-control.patch`、`patches/0006-bot-schedules.patch` 的文件清单
-- **W-27** 开关名没写全：P001 的 `CAT_CAFE_ENFORCE_THREAD_PARTICIPANTS`、P004 的 `CAT_CAFE_BOT_TASK_CONTROL` 哪份文档都没写出来；P003 和 P002 共用 `CAT_CAFE_BOT_BACKGROUND_DELEGATION`，台账没说 P003 有开关。——依据：补丁内容
-
-### backend-reference.md
-
-- **W-28** 文首已加说明（基线是 `b2c9952f`，三处已变）。正文里说明没盖住的两处：「六类要素」通信一行只提「一个外置补丁」，现在共六个；第 96 行「群聊并行路由未补齐同样的检查点」和第 142 行「并行群聊输出也使用原生每轮输出检查点」是先后两个日期的状态，前一句没有标注已被取代。「原始源文件入口」的路径没有在 `fe632f8f` 上重新核对。（最后一句是推断）
-
-### xbot-frontend.md
-
-- **W-29** 第 17 项用旧标题「项目、工作区、附件与协作任务前端规范」指向 workspace-ui.md，那份现在叫「文件、历史对话与聊天任务前端规范」。日志自己的规矩是旧条目的记述不回头改（第 42 项），改不改由主文档作者定。
+2026-11-28 核对列出的 `W-01` 至 `W-28` 已在第 34 轮逐件订正核销；原 `W-29`（`xbot-frontend.md` 第 17 项历史标题引用）按该日志第 42 项「历史条目原样保留、不回头改写」的体例维持不动。
 
 ## 六、有意不做的
 

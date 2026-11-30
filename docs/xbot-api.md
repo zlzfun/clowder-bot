@@ -7,21 +7,21 @@ UI 保留 Bot 名称和文件夹概念，实际成员、执行和历史以 Clowd
 | Bot 创建/职责/重命名/删除 | `/api/cats`；删除成员保留原生历史 |
 | 首次启动与只填名字建猫 | `GET /start` 把原生 Agent 检测说成「能不能直接开聊」；`POST /bots` 的 `simple` 用原生默认值建猫，见下文「开箱即用」 |
 | 本地 Agent 接入 | `/agents` 原生发现（含 `/api/first-run/available-clients` 补全的 OpenCode）；`/bots/:name/agent` 绑定执行者（`{runtimeId}` 或 `{resetDefaults: true}`）并恢复原生默认继承 |
-| 单聊/新会话 | 原生 Thread，preferredCats 为该成员；新建保留旧会话 |
+| 单聊/新会话/历史对话 | 原生 Thread（`GET /api/threads`、`POST /api/threads`、`PATCH`/`DELETE /api/threads/:id`），preferredCats 为该成员；新建保留旧会话 |
 | 首次单聊的问候 | `POST /xbot-api/bots/:name/greeting` 以 `expectedThreadId` 绑定已打开的单聊，向这只猫发起一次普通的原生聊天请求 |
-| 群聊 | 原生 Thread，preferredCats 为显式成员；消息路由保持原生；不填名字时以成员名命名。`PATCH /groups/:id {name?, add?, remove?}` 改原生标题与 preferredCats：`add`／`remove` 是猫的名字，表达「加谁、移出谁」，由适配层读出原生当前的成员后套用（已在群里的不重复加，不在的移出不算错），同一个群的修改在 Bot 进程内逐个执行，所以页面上的名单过期也不会把别处刚做的修改抹掉；结果少于 2 只或多于 10 只时 400。仍接受整份名单 `members`（与 `add`／`remove` 不能同时用），它按字面覆盖，只适合确知名单是最新的调用方。要移出的猫在群里还有进行中或排队的事时 409，不替用户停止。原生没有带版本条件的成员修改，另一个不经过 Bot 的写入方（例如运行面板）与之并发时仍以后写为准 |
+| 群聊 | 原生 Thread，preferredCats 为显式成员；消息路由保持原生，群内仅成员可被调度回答靠外置补丁 P001（`patches/0001-thread-participant-gate.patch`，`CAT_CAFE_ENFORCE_THREAD_PARTICIPANTS=1`）；不填名字时以成员名命名。`PATCH /groups/:id {name?, add?, remove?}` 改原生标题与 preferredCats：`add`／`remove` 是猫的名字，表达「加谁、移出谁」，由适配层读出原生当前的成员后套用（已在群里的不重复加，不在的移出不算错），同一个群的修改在 Bot 进程内逐个执行，所以页面上的名单过期也不会把别处刚做的修改抹掉；结果少于 2 只或多于 10 只时 400。仍接受整份名单 `members`（与 `add`／`remove` 不能同时用），它按字面覆盖，只适合确知名单是最新的调用方。要移出的猫在群里还有进行中或排队的事时 409，不替用户停止。原生没有带版本条件的成员修改，另一个不经过 Bot 的写入方（例如运行面板）与之并发时仍以后写为准 |
 | 找聊过的话 | `GET /search?q=` 当场读取每个会话最新一页原生消息并按聊天里的可见口径过滤，见下文「搜索」 |
 | 发消息/回复引用 | `/api/messages`，原生 ID 与幂等键 |
 | 历史/导出 | 原生消息；主界面最近 200 条，导出完整分页。单聊 `transcript` 与群聊 `GET /groups/:id` 都返回 `hasMore` 和上一页的游标 `before`，带 `?before=` 读更早的一页 |
 | 新对话 | `POST /bots/:name/new`：原生新建一个 Thread，旧对话留在历史对话里；可带 `{expectedThreadId}`（页面正在显示的对话），与当前对话不一致时 409，不新建 |
 | 状态/停止 | 原生 queue、activeInvocations、withdraw、cancel；单成员取消不取消兄弟任务 |
 | 笔记 | 原生 `/api/memory` 会话 KV；旧 shared/bot scope 明确拒绝 |
-| 上下文压缩 | 原生 compact-native；工具不支持时保留原生错误 |
-| 定时任务 | 每猫 `/bots/:name/routines` 映射原生 reminder 模板及 schedule/tasks；创建、启停、删除、触发记录见 [接口说明](schedules-api.md) |
+| 上下文压缩 | 原生 `POST /api/threads/:threadId/sessions/:catId/compact-native`；工具不支持时保留原生错误 |
+| 定时任务 | 每猫 `/bots/:name/routines` 映射原生 reminder 模板及 `/api/schedule/tasks`（周期正文编辑走原生 `POST /api/schedule/tasks/:id/parameters`；列表里的猫归属与正文、按 UUID 幂等创建、一次任务结束后保留、完整正文投递依赖外置补丁 P006 `patches/0006-bot-schedules.patch`）；详见 [接口说明](schedules-api.md) |
 | 头像/文件夹/置顶 | Bot presentation store（含使用者头像 `GET/POST/DELETE /xbot-api/owner/avatar` 与 `/session` 的 `owner_avatar_url`） |
 | 每只猫的强调色 | `bots[].accent {primary, secondary}` 取自原生成员的 `color`（只在两个值都是 `#rrggbb` 时下发），供聊天里做低调的强调色 |
 
-运行面板补充原生队列、会话链、原生消息分页、记忆 catalog/search、Agent 与审批。F306 `question`/`approval`/`elicitation`/`conversation_decision` 已适配到聊天卡片与 `GET/POST /xbot-api/<bots|groups>/:chat/approvals`（通过原生 `/api/runtime-interactions/:id[/respond|/reject]` 使用原生 `revision`、`cardRef`、`operationId` 并核对终态）；其他支持内联操作的审批按原生 manifest 转发；极少数不支持内联的子类型保留在运行面板回答，不会自动批准。
+运行面板补充原生队列、会话链、原生消息分页、记忆 catalog/search、Agent 与审批。F306 `question`/`approval`/`elicitation`/`conversation_decision` 已适配到聊天卡片与 `GET/POST /xbot-api/<bots|groups>/:chat/approvals`（通过原生 `/api/runtime-interactions/:id[/respond|/reject]` 使用原生 `revision`、`cardRef`、`operationId` 并核对终态）；其他支持内联操作的审批按原生 manifest 转发；资料更新（F231）的同意（原生要求先核对差异）及极少数不支持内联的子类型保留在运行面板回答，不会自动批准。
 
 ## 开箱即用
 
@@ -77,7 +77,7 @@ UI 保留 Bot 名称和文件夹概念，实际成员、执行和历史以 Clowd
 - `more` 表示还有没返回的匹配，或有会话存在更早、这次没看的消息；`failed` 是没能读取的会话数，前端要如实说明，不当作「没有结果」。
 - 固定上游自带的消息检索（`/api/evidence/search?resultUnit=message`）依赖证据索引。2026-11-28 在固定提交 `fe632f8f` 的隔离运行时上重测：未配置嵌入模型时词法模式本身已能工作（支持单字/双字中文、反引号代码、不区分大小写英文），但上游 `IndexBuilder` 的会话枚举把用户写死为 `'default-user'`（`packages/api/src/index.ts`），未读取 `CAT_CAFE_USER_ID`（`clowder-bot-owner`），导致所有 Bot 会话即使执行全量重建也完全不进索引；此外原生接口单次上限 20 条、`messageSort=time` 按从旧到新截断而丢掉最新匹配，且新消息有 30 秒异步刷盘延迟。因此继续保持当场读取最新页的暂代方案，上游需求记为 [特性与上游的关系](features.md) 的 `U-28`；待上游修复后改为调用原生检索，接口形状不变。
 
-问候复用固定版本 `42017e0c` 的 `POST /api/messages`。原生身份上下文包含猫名、角色说明与性格（`assets/prompt-templates/s1-identity.md`）。适配层指定单个成员、`next_work` 与同一猫和会话的稳定幂等键。首次请求先检查原生历史和队列，已有对话返回 `exists`。检查与准入是两个操作，并发到达的用户消息由原生队列决定顺序。创建猫和读取历史各自独立，生成失败时猫仍可正常聊天。
+问候复用固定版本 `fe632f8f` 的 `POST /api/messages`。原生身份上下文包含猫名、角色说明与性格（`assets/prompt-templates/s1-identity.md`）。适配层指定单个成员、`next_work` 与同一猫和会话的稳定幂等键。首次请求先检查原生历史和队列，已有对话返回 `exists`。检查与准入是两个操作，并发到达的用户消息由原生队列决定顺序。创建猫和读取历史各自独立，生成失败时猫仍可正常聊天。
 
 开场时，人设只影响问候的语气。普通昵称、意象和含义不明的名字以问好收尾。只有名字本身直接表达了一件要做的事，猫才顺着问一句，让用户自己说明想从哪里开始。
 
@@ -87,13 +87,13 @@ UI 保留 Bot 名称和文件夹概念，实际成员、执行和历史以 Clowd
 
 回复进行中的呈现见 [回复的实时呈现：接口约定](chat-live-api.md)：同一条 SSE 在原生事件之后追加精简的 `live` 事件（开始、思考、步骤、正文增量、结束），会话行用 `in_progress` 标出还在写的回复，不再用占位文字；紧跟在问题后面的回复不重复引用上一句。
 
-单聊与群聊的显示正文省去回复末尾的猫爪署名。固定上游 `42017e0` 的 `extra.outputLayout.hostTail` 提供署名范围，适配器核对线程、成员、轮次与正文长度及 SHA-256 后裁掉该范围。有范围但验证失败时保留原文。没有范围的旧记录，只识别 Markdown 代码围栏之外、末尾独占一行的 `[名字/模型🐾]` 或 `[名字🐾]`。有的模型把署名写在回复开头（真实群聊里出现过「[快手/Haiku🐾]」独占第一行、正文在后面）：署名里的名字就是发言的这只猫、且后面还有正文时，开头这一段也不显示；别的猫的署名、不在开头的都保留。用户消息、原生 `native` 对象和历史导出保留原文，新回复与历史读取共用这个展示转换。
+单聊与群聊的显示正文省去回复末尾的猫爪署名。固定上游 `fe632f8f` 的 `extra.outputLayout.hostTail` 提供署名范围，适配器核对线程、成员、轮次与正文长度及 SHA-256 后裁掉该范围。有范围但验证失败时保留原文。没有范围的旧记录，只识别 Markdown 代码围栏之外、末尾独占一行的 `[名字/模型🐾]` 或 `[名字🐾]`。有的模型把署名写在回复开头（真实群聊里出现过「[快手/Haiku🐾]」独占第一行、正文在后面）：署名里的名字就是发言的这只猫、且后面还有正文时，开头这一段也不显示；别的猫的署名、不在开头的都保留。用户消息、原生 `native` 对象和历史导出保留原文，新回复与历史读取共用这个展示转换。
 
 单聊与群聊消息包含 `presentation_kind: "message" | "activity"`、`native_cat_id` 和 `speaker`（真实发送成员的 ID、名称和头像元数据；成员不可用时为 null）。只有当前返回页存在同一成员、同一原生 turn 的显式 callback 发言，才将对应 stream 累计记录投影为 `activity`；它不再生成聊天发送回执。前端将其显示为默认折叠的执行过程，正式发言保持原生顺序与各自时间戳。关联依赖精确执行身份，不用文本、时间接近程度或跨成员共享的外层 invocation ID 推断。错误、取消和缺少关联证据的回复继续作为普通消息；跨分页的关联暂不推断。该投影不修改或删除原生历史。
 
-未迁移的跨设备、云账号、语音、完整 skills 配置返回 supported=false 或明确 4xx/501。应用自 2026-11-26 起有第一版（微信、自定义应用），接口见 [应用：第一版接口](apps-api.md)；旧 XBot 的 `/xbot-api/apps` 应用商店格式不再沿用。定时任务首版提供单猫创建、查看、启停和删除，尚不提供编辑已有计划、手动立即触发和高级调度治理。资料导入里的旧 XBot routines 格式仍拒绝，以免绕过原生计划校验。未读数量目前暂未迁移到原生 read cursor（2026-11-30 在固定版本 `fe632f8f` 隔离运行时实测确认：原生 `PATCH /api/threads/:id/read` 可用，但 `GET /api/threads` 的 `unreadCount` 在无游标冷启动时一律返回 0、将 `queued` 流式草稿/`SILENT`/过程行/连接器回执/猫表情回应计入未读，且不暴露 `lastReadMessageId` 供适配层按可见回复过滤），当前仍按最新一页计算 `unread` 下限，不应将列表零值用于业务统计。
+未迁移的跨设备、云账号、语音、完整 skills 配置返回 supported=false 或明确 4xx/501。应用自 2026-11-26 起有第一版（微信、自定义应用），接口见 [应用：第一版接口](apps-api.md)；旧 XBot 的 `/xbot-api/apps` 应用商店格式不再沿用。定时任务提供单猫创建、查看、启停、删除及周期提醒正文编辑，尚不提供编辑已有触发时间计划、手动立即触发和高级调度治理。资料导入里的旧 XBot routines 格式仍拒绝，以免绕过原生计划校验。未读数量目前暂未迁移到原生 read cursor（`PATCH /api/threads/:id/read`；2026-11-30 在固定版本 `fe632f8f` 隔离运行时实测确认：原生已读写入可用，但 `GET /api/threads` 的 `unreadCount` 在无游标冷启动时一律返回 0、将 `queued` 流式草稿/`SILENT`/过程行/连接器回执/猫表情回应计入未读，且不暴露 `lastReadMessageId` 供适配层按可见回复过滤），当前仍按最新一页计算 `unread` 下限，不应将列表零值用于业务统计。
 
-旧 `/models`、`/providers`、`/providers/*`、`/setup/key`、`/bots/:name/binding` 已退役为 410。Bot 新建和更新不再接受模型配置；更换 Agent 走专用绑定接口，避免普通资料更新意外改变接入。原生管理 API 中的账号能力不随 XBot 旧逻辑删除。
+旧 `/models`、`/providers`、`/providers/*`、`/setup/key`、`/bots/:name/binding` 已退役为 410。日常的只填名字建猫与普通资料更新不接受任意模型或供应商配置；仅按模板完整创建（`catConfig`，详见 [猫猫模板接口](cat-templates-api.md)）接受经原生发现校验的本机显式模型与推理强度，更换本机 Agent 走专用绑定接口，避免普通资料更新意外改变接入。原生管理 API 中的账号能力不随 XBot 旧逻辑删除。
 
 ## 这台电脑
 
@@ -190,5 +190,5 @@ UI 保留 Bot 名称和文件夹概念，实际成员、执行和历史以 Clowd
 - 没有预览画面、没有显示正在用哪个应用、没有按应用限定范围、没有 Windows／Linux、没有应用内安装。
 - 关闭不是原子的：从写屏蔽到那一轮真正结束（实测约 1 秒）之间，已经发出的那一个动作仍可能落地；已经送到桌面的输入撤不回。原生的队列不再列出调用，比 provider 进程真正退出早不到一秒，适配层以前者为准。
 - 登记里记的是驱动的路径，引擎和 Agent 在调用时直接执行它，不经过本应用；本应用只在登记前和读状态时核对签名。
-- 创建失败或 Bot 进程恰好在「屏蔽已写」与「创建」之间退出，名单里会留下一个不存在的 id（无害，不清理：清理可能把一只其实已经建好的猫放开）。没有登记时记下的「回答没等到的 id」只在内存里，Bot 重启即丢。模板创建的猫 id 由本仓库的 0005 补丁按请求 key 算出，有测试把两边的算法对在一起。
+- 创建失败或 Bot 进程恰好在「屏蔽已写」与「创建」之间退出，名单里会留下一个不存在的 id（无害，不清理：清理可能把一只其实已经建好的猫放开）。没有登记时记下的「回答没等到的 id」只在内存里，Bot 重启即丢。按模板创建的猫 id 由适配层（`server/native/cat-templates.ts`）按请求 key 确定性算出并在建猫前先屏蔽。
 - 登记为上游需求：敏感能力默认关闭或允许名单（现在只有屏蔽名单）；撤销一轮执行已经拿到的工具（现在只能取消整轮）；把猫的身份传给 MCP 子进程（Claude Code 一侧有 `CAT_CAFE_CAT_ID`，Codex 一侧没有）；桌面操作的审批接入 Approval Hub。
