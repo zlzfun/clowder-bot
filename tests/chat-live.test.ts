@@ -425,7 +425,8 @@ class Doc {
 }
 
 // ---------------------------------------------------------------- the page
-type Opts = { reduce?: boolean; queued?: boolean; busy?: boolean; unread?: string };
+// catName: the hook app.js passes (the speaking cat's name from the cat list, "" when unknown); absent unless given.
+type Opts = { reduce?: boolean; queued?: boolean; busy?: boolean; unread?: string; catName?: (catId: string) => string };
 function page(opts: Opts = {}) {
   const doc = new Doc();
   const h = (tag: string, cls = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; return e; };
@@ -495,6 +496,7 @@ function page(opts: Opts = {}) {
     unread: () => state.unread,
     changed: () => changed.push(now),
     gap: () => gaps.push(now),
+    ...(opts.catName ? { catName: opts.catName } : {}),
   });
   // A history as the renderers draw it.
   const inner = (chatKey = 'bot:Ada', ...rows: El[]) => { const i = h('div', 'thread-inner'); i.dataset.chat = chatKey; i.append(...rows); return i; };
@@ -562,6 +564,51 @@ test('a conversation opens with its history already there: no row of its first d
     assert.equal(text(rows[3]), '新的');
     assert.ok(!rows[3].classList.contains('lv-still'), key + ': a row that arrives later still rises in');
     assert.deepEqual(plain(next), { added: 1, first: false }, key + ': and counts as new (回到最新)');
+  }
+});
+
+// Item 74 (T-07): a reply in progress drawn under a follow-up it took in moves
+// within the history (item 38); it must not rise in, or start its caret and
+// typing paws over, as it does so.
+test('item 74: a row that changes places is marked not to rise again before it moves, and moves with moveBefore where the browser has it, else (or if the browser refuses) with insertBefore; a new row is still inserted and rises', () => {
+  for (const how of ['moveBefore', 'missing', 'throws'] as const) {
+    const p = page();
+    p.live.select('bot:Ada');
+    p.live.commit(p.inner('bot:Ada', p.msg('a', '早')), []);
+    // Two rows that arrived after the first drawing: they rose in, so they carry no lv-still yet.
+    p.live.commit(p.inner('bot:Ada', p.msg('a', '早'), p.msg('b', '问一句'), p.msg('c', '在写')), []);
+    const history = p.onScreen();
+    const [a, b, c] = history.children as [El, El, El];
+    assert.ok(!b.classList.contains('lv-still') && !c.classList.contains('lv-still'), how + ': the later rows rose in');
+    // What each call finds: the row, and whether it was already marked when the call was made.
+    const calls: Array<[string, string, boolean]> = [];
+    const insert = El.prototype.insertBefore;
+    history.insertBefore = (n: El, ref: El | null) => { calls.push(['insertBefore', n.dataset.mid ?? '', n.classList.contains('lv-still')]); return insert.call(history, n, ref); };
+    if (how !== 'missing') {
+      history.moveBefore = (n: El, ref: El | null) => {
+        calls.push(['moveBefore', n.dataset.mid ?? '', n.classList.contains('lv-still')]);
+        if (how === 'throws') throw new Error('HierarchyRequestError');
+        return insert.call(history, n, ref);
+      };
+    }
+    const moves = [a, b, c].map(n => n.moves);
+    // The next drawing puts c above b (the reply drawn under the follow-up it took in) and brings a new row d.
+    const result = p.live.commit(p.inner('bot:Ada', p.msg('a', '早'), p.msg('c', '在写'), p.msg('b', '问一句'), p.msg('d', '新的')), []);
+    const rows = history.children;
+    assert.equal(p.onScreen(), history, how + ': the same history element');
+    assert.deepEqual(rows.slice(0, 3), [a, c, b], how + ': the same elements, in the new order');
+    assert.equal(text(rows[3]), '新的');
+    const expected: Record<typeof how, Array<[string, string, boolean]>> = {
+      moveBefore: [['moveBefore', 'c', true], ['insertBefore', 'd', false]],
+      missing: [['insertBefore', 'c', true], ['insertBefore', 'd', false]],
+      throws: [['moveBefore', 'c', true], ['insertBefore', 'c', true], ['insertBefore', 'd', false]],
+    };
+    assert.deepEqual(calls, expected[how], how + ': only the row out of its old order moves, already marked; the new row is inserted unmarked');
+    assert.ok(c.classList.contains('lv-still'), how + ': the moved row does not rise (or land) again');
+    assert.ok(!b.classList.contains('lv-still'), how + ': the row that kept its place is not touched');
+    assert.ok(!rows[3]!.classList.contains('lv-still'), how + ': the new row still rises in');
+    assert.deepEqual([a, b, c].map(n => n.moves), [moves[0], moves[1], moves[2]! + 1], how + ': a and b stay where they are; c moves once');
+    assert.deepEqual(plain(result), { added: 1, first: false }, how + ': only d counts as new');
   }
 });
 
@@ -653,6 +700,95 @@ test('item 52: a reply that uses this computer shows 在用电脑 once on its qu
   p.advance(250);
   assert.equal(stepOf(row).hidden, true);
   assert.deepEqual(plain(p.live.presence().replies.map((r: Any) => [r.phase, r.area])), [['text', '']]);
+});
+
+// Item 74 (T-07): the cat is deleted (taken out of the list) while it writes.
+test('item 74: a cat taken out of the list while it writes still has its own opening and middle signatures hidden, by the name its reply last knew (the list\'s at its start, at an event or at a read, or the event\'s own catName); with no name ever known nothing is cut', () => {
+  const sign = '[团子/haiku🐾]';
+  // A reply written piece by piece, with native positions.
+  const writer = (p: ReturnType<typeof page>) => { let end = 0; return (words: string, more: Record<string, unknown> = {}) => { end += words.length; p.ev('text', { text: words, end, ...more }); p.frame(); }; };
+  const open = (catName: (id: string) => string) => {
+    const p = page({ catName });
+    p.live.select('bot:Ada');
+    p.live.commit(p.inner('bot:Ada', p.msg('u0', '你好', 'msg user')), []);
+    return p;
+  };
+  for (const when of ['start', 'event', 'read'] as const) {
+    // The list names cat-a only for the one call named by `when`; before and after it the cat is not in the list.
+    let listed = false;
+    const p = open((id) => (listed && id === 'cat-a' ? '团子' : ''));
+    listed = when === 'start';
+    p.ev('start');
+    listed = when === 'event';
+    p.ev('thinking');
+    listed = when === 'read';
+    p.live.read([{ id: 'm1', catId: 'cat-a', inProgress: true, draft: '' }], 0);
+    listed = false;
+    const row = p.onScreen().children.at(-1)!;
+    const put = writer(p);
+    put(sign + ' 好的');
+    assert.equal(text(bubbleOf(row)), '好的', when + ': the signature it opens with does not show');
+    put('。\n\n' + sign);
+    assert.equal(text(bubbleOf(row)), '好的。', when + ': nor one being written at the end');
+    put('\n\n还有一句');
+    assert.equal(text(bubbleOf(row)), '好的。还有一句', when + ': nor its own signature in the middle');
+    assert.doesNotMatch(text(row), /🐾|\[团子/, when);
+    assert.equal(p.live.presence().replies[0].catName, '团子', when + ': the header is given the name it was last known by');
+    p.ev('done');
+    p.frame();
+    assert.equal(text(bubbleOf(row)), '好的。还有一句', when + ': and once it is done');
+  }
+  // A live event's own catName, when it carries one (the pinned engine's events do not today), for a cat the
+  // list never had: on the start that opens the reply, or on a later piece.
+  for (const on of ['start', 'text'] as const) {
+    const p = open(() => '');
+    p.ev('start', on === 'start' ? { catName: '团子' } : {});
+    const row = p.onScreen().children.at(-1)!;
+    const put = writer(p);
+    put(sign + ' 好的', on === 'text' ? { catName: '团子' } : {});
+    assert.equal(text(bubbleOf(row)), '好的', on + ': the event named the cat');
+    put('。\n\n' + sign + '\n\n还有一句');
+    assert.equal(text(bubbleOf(row)), '好的。还有一句', on);
+    assert.equal(p.live.presence().replies[0].catName, '团子', on);
+  }
+  // The list's name, while the cat is in it, wins over an older one the reply carries (a cat renamed mid-reply).
+  {
+    let name = '团子';
+    const p = open((id) => (id === 'cat-a' ? name : ''));
+    p.ev('start', { catName: '团子' });
+    name = '团团';
+    const row = p.onScreen().children.at(-1)!;
+    writer(p)('[团团/haiku🐾] 好的');
+    assert.equal(text(bubbleOf(row)), '好的');
+    assert.equal(p.live.presence().replies[0].catName, '团团');
+  }
+  // No name ever known (nor a catName hook at all): no signature is cut, its own or another cat's quoted one.
+  for (const hooked of [true, false]) {
+    const p = hooked ? open(() => '') : (() => { const q = page(); q.live.select('bot:Ada'); q.live.commit(q.inner('bot:Ada'), []); return q; })();
+    p.ev('start');
+    const row = p.onScreen().children.at(-1)!;
+    const put = writer(p);
+    put('[栗子/haiku🐾] 说过：好');
+    assert.equal(text(bubbleOf(row)), '[栗子/haiku🐾] 说过：好', 'another cat\'s signature it quotes stays');
+    put('\n\n[栗子/haiku🐾]\n\n还有');
+    assert.equal(text(bubbleOf(row)), '[栗子/haiku🐾] 说过：好[栗子/haiku🐾]还有', 'in the middle as well');
+    assert.equal(p.live.presence().replies[0].catName, '', 'nothing to name it by');
+  }
+  {
+    const p = open(() => '');
+    p.ev('start');
+    const row = p.onScreen().children.at(-1)!;
+    writer(p)(sign + ' 好的');
+    assert.equal(text(bubbleOf(row)), sign + ' 好的', 'without a name, not even a signature like its own is cut');
+  }
+  // With the name known, another cat's signature is still words.
+  {
+    const p = open((id) => (id === 'cat-a' ? '团子' : ''));
+    p.ev('start');
+    const row = p.onScreen().children.at(-1)!;
+    writer(p)('[栗子/haiku🐾] 说过：好\n\n[栗子/haiku🐾]\n\n还有');
+    assert.equal(text(bubbleOf(row)), '[栗子/haiku🐾] 说过：好[栗子/haiku🐾]还有');
+  }
 });
 
 test('writing() names the cats drawn writing in the open history: the typing bubble and the reply in progress, not a queued send or a finished reply', () => {

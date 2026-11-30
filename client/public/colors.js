@@ -5,7 +5,8 @@
 // send button) with its name. Choosing shows it at once (the app behind the
 // settings sheet is the preview) and remembers it in this browser
 // (localStorage xbot-colors, as 主题 keeps xbot-theme); nothing goes to the
-// server. A browser that cannot keep it is told so under the choices.
+// server. A browser that cannot keep it is told so under the choices. The
+// app's other tabs and windows in this browser follow at once (item 74).
 //
 // A swatch draws with its own palette's --x-* tokens: cafe-colors.css gives
 // .colors-swatch[data-colors="<id>"] the palette's light or dark tokens,
@@ -29,18 +30,43 @@
     return n;
   }
 
-  /** Shows a palette at once and remembers it; false when the browser could not keep it. */
-  function choose(id) {
-    const next = R.pick(id), value = R.attr(next);
+  /** Shows a palette on this page (anything unknown is 拿铁), without remembering it. */
+  function apply(id) {
+    const value = R.attr(R.pick(id));
     if (value) root.setAttribute("data-colors", value); else root.removeAttribute("data-colors");
     // The browser's own bar follows the window colour, as applyTheme does for light and dark.
     const meta = document.getElementById("theme-color");
     const win = typeof window.getComputedStyle === "function" ? String(window.getComputedStyle(root).getPropertyValue("--x-win") || "").trim() : "";
     if (meta && win) meta.setAttribute("content", win);
+  }
+  /** Shows a palette at once and remembers it; false when the browser could not keep it. */
+  function choose(id) {
+    const next = R.pick(id);
+    apply(next);
     const kept = store.set(next);
     paint(kept ? "" : "这个浏览器记不住这个选择，重新打开后不会保留。");
     return kept;
   }
+
+  // Chosen in another tab or window of this browser: this page shows it too.
+  // The other page has kept it already, so nothing is written back. A clear of
+  // the whole storage (key null) is 拿铁 again; another storage area is not ours.
+  // What shows is what the storage holds now, not the event's newValue: an
+  // event that arrives late must not undo a choice made since, here or in
+  // another page. Only a storage that cannot be read falls back to newValue.
+  function synced(ev) {
+    if (!ev) return;
+    let mine = null;
+    try { mine = window.localStorage || null; } catch (e) { mine = null; }
+    if (ev.storageArea && mine && ev.storageArea !== mine) return;
+    if (ev.key !== R.KEY && ev.key !== null) return;
+    const area = ev.storageArea && typeof ev.storageArea.getItem === "function" ? ev.storageArea : mine;
+    let current = ev.newValue;
+    try { if (area && typeof area.getItem === "function") current = area.getItem(R.KEY); } catch (e) { current = ev.newValue; }
+    apply(current);
+    paint("");
+  }
+  if (typeof window.addEventListener === "function") window.addEventListener("storage", synced);
 
   // ---------------------------------------------------------------- 通用
   function swatch(id) {

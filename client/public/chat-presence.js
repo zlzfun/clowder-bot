@@ -40,14 +40,43 @@
   // The open chat as chat-live.js and the history name it (app.js chatKey).
   const keyOf = (sel) => (sel && sel.id ? (sel.type === "group" ? "group:" : "bot:") + sel.id : "");
   const selected = () => (H && H.selected ? H.selected() : null);
-  const nameOf = (catId) => (H && H.catName ? String(H.catName(catId) || "") : "");
+  // now: the live replies (ClowderLive.presence()). A cat no longer in the
+  // list (taken out while it was writing) keeps the name its reply carries.
+  const nameOf = (catId, now) => {
+    const listed = H && H.catName ? String(H.catName(catId) || "") : "";
+    if (listed || !now || !Array.isArray(now.replies)) return listed;
+    const r = now.replies.filter((x) => x && x.catId === catId && typeof x.catName === "string" && x.catName).at(-1);
+    return r ? r.catName : "";
+  };
   const verb = (tool) => { const L = window.ClowderLiveRules; return L && typeof L.verb === "function" ? L.verb(tool) : ""; };
 
   // ------------------------------------------------------- the cats' colours
   // The surfaces a colour is judged on, from the current theme's tokens
   // (read again only when light/dark or the 配色 changes: data-theme,
-  // data-colors on <html>; item 48).
+  // data-colors on <html>, item 48; when a style element in <head> is added,
+  // changed or removed, or refresh() is called: colours put on the page
+  // without either attribute, item 74).
   let sheet = null, sheetText = null, surfacesAt = null, surfacesFor = null;
+  function restyle() {
+    surfacesAt = null;
+    surfacesFor = null;
+    colours();
+  }
+  // Mutations in <head> that can change the tokens: a style or a stylesheet
+  // link added or removed, or a style's text changed. Our own sheet and
+  // anything else there (the page title) are not.
+  const tagOf = (n) => String((n && (n.tagName || n.nodeName)) || "").toUpperCase();
+  const styling = (n) => !!n && n !== sheet && (tagOf(n) === "STYLE" || tagOf(n) === "LINK");
+  function restyled(records) {
+    for (const r of records || []) {
+      if (!r) continue;
+      const t = r.target, el = t && t.nodeType === 3 ? t.parentNode : t;
+      if (el === document.head) {
+        for (const n of [...(r.addedNodes || []), ...(r.removedNodes || [])]) if (styling(n)) return true;
+      } else if (styling(el)) return true;
+    }
+    return false;
+  }
   function surfaces() {
     if (H.surfaces) return H.surfaces();
     const root = document.documentElement;
@@ -81,7 +110,7 @@
   }
   function liveWords() {
     const at = liveNow();
-    return at ? R.headerLine(at.now, nameOf, at.group, verb) : "";
+    return at ? R.headerLine(at.now, (id) => nameOf(id, at.now), at.group, verb) : "";
   }
   let sub = null;
   function header(words) {
@@ -204,7 +233,7 @@
   function onLive() {
     if (!H) return;
     const at = liveNow();
-    say(at ? R.spokenLine(at.now, nameOf, at.group, verb) : "");
+    say(at ? R.spokenLine(at.now, (id) => nameOf(id, at.now), at.group, verb) : "");
     const words = liveWords();
     if (words === lastWords) return;
     lastWords = words;
@@ -351,6 +380,9 @@
     if (root && typeof window.MutationObserver === "function") {
       new window.MutationObserver(() => { surfacesAt = null; colours(); }).observe(root, { attributes: true, attributeFilter: ["data-theme", "data-colors"] });
     }
+    if (document.head && typeof window.MutationObserver === "function") {
+      new window.MutationObserver((records) => { if (restyled(records)) restyle(); }).observe(document.head, { childList: true, subtree: true, characterData: true });
+    }
     watchExit(document.querySelector(".pal"), ".pal-card");
     watchExit(document.getElementById("panel-scrim"), "");
     watchExit(document.getElementById("backdrop"), "");
@@ -358,5 +390,13 @@
     onLive();
   }
 
-  window.ClowderPresence = Object.freeze({ init, rows, rendered, refresh: onLive });
+  // refresh(): the surfaces are read again and the colours re-decided, then
+  // the header, the open chat's row and the announcement follow.
+  function refresh() {
+    if (!H) return;
+    restyle();
+    onLive();
+  }
+
+  window.ClowderPresence = Object.freeze({ init, rows, rendered, refresh });
 })();

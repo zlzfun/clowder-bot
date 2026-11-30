@@ -21,9 +21,12 @@
   // fromStart: this page saw the reply's start marker before any of its words,
   // so a piece without a native position may follow on. broken: some piece was
   // missed or could not be placed, so a piece without a position never can.
-  function reply(id, catId, fromStart, now = 0) {
+  // catName: the speaking cat's name as last known (a live event's own, or
+  // the cat list's while the cat is in it), for a cat taken out of the list
+  // while it was writing.
+  function reply(id, catId, fromStart, now = 0, catName = "") {
     return {
-      id: str(id), catId: str(catId), text: "", fromStart: !!fromStart, broken: false, held: [],
+      id: str(id), catId: str(catId), catName: str(catName), text: "", fromStart: !!fromStart, broken: false, held: [],
       replacedAt: 0, phase: "start", step: null, done: false, seenAt: now, doneAt: 0,
     };
   }
@@ -83,6 +86,8 @@
   // One live event for this reply. true when what the chat shows may change.
   function apply(r, ev, now = 0) {
     if (!r || !ev || r.done && ev.kind !== "done") return false;
+    // The name the event carries (the engine's own for this cat, when it gives one).
+    if (str(ev.catName)) r.catName = ev.catName;
     switch (ev.kind) {
       case "start":
         // Seen from its very start only when nothing of it was known yet.

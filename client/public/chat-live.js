@@ -126,19 +126,32 @@
     for (const e of S.replies.values()) {
       if (e.r.done || e.gone || !e.r.catId) continue;
       // area: "computer" for a step on this computer (the header says 在用电脑…, chat-presence-rules.js).
-      replies.push({ id: e.id, catId: e.r.catId, phase: e.r.phase, tool: e.r.step ? e.r.step.tool : "", area: e.r.step ? e.r.step.area || "" : "", unsure: !!e.unsure });
+      // catName: the name it was last known by (the header's, should the cat leave the list mid-reply).
+      replies.push({ id: e.id, catId: e.r.catId, catName: resolveName(e), phase: e.r.phase, tool: e.r.step ? e.r.step.tool : "", area: e.r.step ? e.r.step.area || "" : "", unsure: !!e.unsure });
     }
     return { key: S.key, stopping: !!S.stopping, replies, waiting: S.waiting.map((w) => ({ queued: !!w.wait.queued })) };
   }
 
-  function entry(id, catId, fromStart) {
+  // The speaking cat's name: the cat list's while the cat is in it (kept on
+  // the reply each time), else the one the reply last knew (a live event's
+  // own, or the list's before the cat was taken out mid-reply). "" when
+  // neither ever named it: then no signature is cut (chat-live-rules.js display()).
+  function resolveName(e) {
+    if (!e || !e.r) return "";
+    const listed = e.r.catId && H && typeof H.catName === "function" ? String(H.catName(e.r.catId) || "") : "";
+    if (listed) { e.r.catName = listed; return listed; }
+    return String(e.r.catName || "");
+  }
+
+  function entry(id, catId, fromStart, catName = "") {
     // lifeAt: the last sign it was being written (an event, a read showing it
     // in progress); missed: the stream may have dropped some of its events;
     // unsure: lost since its last confirmation (see presence()); streamed:
     // what it shows came from its own events (not only from a read).
-    const e = { id, r: R.reply(id, catId, fromStart, Date.now()), row: null, own: false, bubble: null, step: null,
+    const e = { id, r: R.reply(id, catId, fromStart, Date.now(), catName), row: null, own: false, bubble: null, step: null,
       shown: null, phrase: null, next: 0, dirty: false, gone: false, wait: null, lifeAt: Date.now(), missed: false, unsure: false, streamed: false, replyTo: "" };
     S.replies.set(id, e);
+    resolveName(e);
     return e;
   }
   const active = () => [...S.replies.values()].some((e) => !e.r.done && !e.gone);
@@ -284,8 +297,9 @@
   // false: a long reply waits a moment before its next drawing (it stays dirty).
   function paint(e, force) {
     if (!e.row || !e.bubble) { e.dirty = false; return true; }
-    // With the speaking cat's name, a signature it opens with never shows either.
-    const shown = R.display(e.r.text, e.r.catId && H.catName ? H.catName(e.r.catId) : "");
+    // With the speaking cat's name, a signature it opens with never shows
+    // either, even once the cat was taken out of the list mid-reply.
+    const shown = R.display(e.r.text, resolveName(e));
     if (shown !== e.shown) {
       const now = Date.now();
       if (!force && shown && e.shown && now < e.next) return false;
@@ -350,7 +364,7 @@
     if (!e) {
       // The end of a reply this page never saw: the next read shows it.
       if (ev.kind === "done") return;
-      e = entry(id, typeof ev.catId === "string" ? ev.catId : "", ev.kind === "start");
+      e = entry(id, typeof ev.catId === "string" ? ev.catId : "", ev.kind === "start", typeof ev.catName === "string" ? ev.catName : "");
     }
     if (e.gone) return;
     e.lifeAt = Date.now();
@@ -362,6 +376,7 @@
     if (confirmed) e.dirty = true;
     const waiting = e.r.held.length;
     const changed = R.apply(e.r, ev, Date.now());
+    resolveName(e);
     // A piece is waiting for words this page missed: the transcript's draft
     // has them, so a read is asked for a little sooner than the next poll.
     if (e.r.held.length > waiting && H.gap) H.gap();
@@ -444,6 +459,7 @@
       if (x.unsure) { x.unsure = false; x.streamed = false; R.recover(x.r); x.dirty = true; }
       x.replyTo = String(row.replyTo || "");
       x.lifeAt = now;
+      resolveName(x);
       if (R.draft(x.r, row.draft)) x.dirty = true;
     }
     // Finished, and this read was asked for after it finished, without it:
@@ -563,13 +579,13 @@
     let i = 0;
     for (const n of out) {
       if (now[i] === n) { i++; continue; }
-      live.insertBefore(n, now[i] || null);
       const j = now.indexOf(n, i);
-      if (j >= 0) {
-        now.splice(j, 1);
-        // Moved, not new: it does not rise (or land) again.
-        if (n.classList.contains("msg")) n.classList.add("lv-still");
-      }
+      if (j < 0) { live.insertBefore(n, now[i] || null); continue; }
+      // Moved, not new: it does not rise (or land) again. Marked before it
+      // moves, so the row is never in the page without the mark.
+      if (n.classList.contains("msg")) n.classList.add("lv-still");
+      move(live, n, now[i] || null);
+      now.splice(j, 1);
     }
     if (focused && doc.activeElement !== focused) {
       if (focused.isConnected) { if (typeof focused.focus === "function") focused.focus({ preventScroll: true }); }
@@ -584,6 +600,16 @@
       else delete live.dataset[k];
     }
     return added;
+  }
+  // A row already in the history moves within it. Where the browser can
+  // (moveBefore), the element keeps its state as it moves: a reply's caret
+  // and typing paws go on instead of starting over. Elsewhere, or if the
+  // browser refuses this move, it is taken out and put back.
+  function move(parent, n, ref) {
+    if (typeof parent.moveBefore === "function") {
+      try { parent.moveBefore(n, ref); return; } catch (err) { /* put back below */ }
+    }
+    parent.insertBefore(n, ref);
   }
   // A row's glide still running, so that a second reorder within it starts
   // from where the row is seen, not from where it would be without it.
@@ -845,7 +871,8 @@
   //   gap()               words were missed: read the transcript (its draft) soon;
   //   focusComposer()     after 回到最新;
   //   catName(catId)      the speaking cat's name ("" when unknown), so a
-  //                       signature it opens its reply with is not drawn.
+  //                       signature it opens its reply with is not drawn
+  //                       (once "", the name the reply last knew, resolveName()).
   function init(hooks) {
     H = hooks;
     mountPill();
