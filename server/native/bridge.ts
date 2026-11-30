@@ -258,7 +258,7 @@ export class BotBridge {
       let row: Record<string, unknown> | undefined;
       if (message.type === 'user' || presentation.presentation_kind === 'activity') rows.push(row = base);
       // A reply that has started but has no words yet stays as a row: the chat shows it as typing.
-      else if (text || base.attachments.length || inProgress || rich.blocks.length || rich.hidden) {
+      else if (text.trim() || base.attachments.length || inProgress || rich.blocks.length || rich.hidden) {
         // XBot's delivery view. These receipts describe rendering, never model tool execution.
         const callId = `delivery_${message.id}`;
         rows.push(row = { ...base, presentation_receipt: true, tool_calls: [{ id: callId, type: 'function', function: { name: 'send_message_to_user', arguments: JSON.stringify({ text }) } }] });

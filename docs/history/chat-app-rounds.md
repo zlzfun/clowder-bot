@@ -317,6 +317,15 @@
 
 **前端**：无改动（契约完全兼容）。
 
+<a id="round-31"></a>
+### 第 31 轮 · 原生已读实测与视野内未读推进（2026-11-30）
+
+**内容**：完成待办 `T-02` 的隔离运行时实测与适配层／前端缺陷修复，将替换 `readCursors` 所需的三项上游缺口登记为 `U-29`。
+
+**隔离实测与后端**：已完成并合入（`c52046f5`）：在固定提交 `fe632f8f` 隔离引擎与独立 Redis 上实测 `PATCH /api/threads/:id/read` 与 `GET /api/threads` 的 `unreadCount`：按用户单调持久与超 200 条统计正常，但（1）新会话尚未写入 `read-state` 时 `unreadCount` 恒为 `0` 且尚无落定消息时无法锚定初始游标，（2）`isProjectedUnread` 会把 `queued` 流式回复、`SILENT`、被显式发言取代的流式行、连接器回执与折叠单表情回应一并算入未读，（3）`GET /api/threads` 与 `GET /api/threads/:id` 均不暴露 `lastReadMessageId`（故保留 `presentation.json` 的 `readCursors` 并记为 `U-29`）。`server/native/activity.ts` 新增 `foldedReactionIds()` 将本页折叠到前文消息上的猫单表情回应排除出 `unread` 与 `latestMessageId`，`server/native/bridge.ts` 对齐单聊纯空白助手消息过滤。详见 [聊天体验适配契约](../chat-experience-api.md) 与 [接口范围](../xbot-api.md)。
+
+**前端**：已完成并合入（第 68 项，`c52046f5`）：由本机 Claude Code（`claude-opus-5-5`，xhigh）实现。当 `latestMessageId` 尚未画出或还在视野下方时，`chat-experience*` 按原生引擎顺序（含归位追问回复的拓扑还原 `engineOrder`）确认视野内最新的已完成猫回复，刷新剩余未读数且不提前清掉侧栏未读红点。经过 Codex（`gpt-6-astra`，xhigh）两轮只读检视，3 条问题全部修正。全量测试通过。
+
 ## 部署记录
 
 部署的做法在 [验证环境与部署](../operations.md)。第 17、18 轮的部署、2026-11-26 日常实例换引擎和 2026-11-27 部署「同一时间只有一只猫」只写在上面各轮自己的记录里，换引擎的经过另见 [上游维护记录](upstream-records.md)。

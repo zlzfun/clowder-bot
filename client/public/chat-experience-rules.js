@@ -173,19 +173,30 @@
   }
 
   // ---- Read position ----
-  // The reply to confirm as read, or "". Only the newest visible cat reply
-  // the server named (latestMessageId), only while there is something unread,
+  // The reply to confirm as read, or "". The newest visible cat reply the
+  // server named (latestMessageId), only while there is something unread,
   // only for the thread the open chat shows, only with the page visible and
   // the chat not covered, only once it is on screen (seen), and never one
-  // already confirmed or refused (done).
+  // already confirmed or refused (done). While that reply is not drawn or not
+  // in sight, the newest of the drawn cat replies (ctx.candidates, oldest
+  // first) that is in sight instead: the server's position is cumulative, so
+  // that one covers only what came before it. The search stops at the first
+  // reply already confirmed or refused, so scrolling back up never confirms
+  // anything older than it again.
   function readTarget(a, ctx) {
     if (!a || !ctx || !ctx.pageVisible || ctx.obscured) return "";
     const id = a.latestMessageId;
     if (!id || !ctx.threadId || a.threadId !== ctx.threadId) return "";
     if (!(a.unread > 0 || a.unreadHasMore)) return "";
     if (ctx.done && ctx.done(id)) return "";
-    if (!ctx.seen || !ctx.seen(id)) return "";
-    return id;
+    if (ctx.seen && ctx.seen(id)) return id;
+    if (!Array.isArray(ctx.candidates)) return "";
+    for (let i = ctx.candidates.length - 1; i >= 0; i--) {
+      const cid = ctx.candidates[i];
+      if (ctx.done && ctx.done(cid)) break;
+      if (ctx.seen && ctx.seen(cid)) return cid;
+    }
+    return "";
   }
 
   // ---- Read-only long-term memory ----

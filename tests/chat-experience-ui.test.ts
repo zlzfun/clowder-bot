@@ -402,6 +402,32 @@ test('read target: only the newest visible reply, while something is unread, in 
   assert.equal(X.readTarget(X.activity(activity({ unread: 1 })), ok), '');
 });
 
+test('item 68: read target — while the newest reply is not drawn or not in sight, the newest drawn cat reply in sight, never past one already confirmed', () => {
+  const X = rules();
+  const a = X.activity(activity({ unread: 3, latestMessageId: 'm3' }));
+  const seen = (...ids: string[]) => (id: string) => ids.includes(id);
+  const ok = { pageVisible: true, obscured: false, threadId: 'thread-A', done: () => false, seen: seen('m1', 'm2'), candidates: ['m1', 'm2'] };
+  assert.equal(X.readTarget(a, ok), 'm2', 'the newest is not drawn: the newest reply in sight');
+  assert.equal(X.readTarget(a, { ...ok, seen: seen('m1'), candidates: ['m1', 'm2', 'm3'] }), 'm1', 'the newest and m2 below the view');
+  assert.equal(X.readTarget(a, { ...ok, seen: seen() }), '', 'nothing in sight');
+  // The newest in sight always wins, also over a reply drawn below it (displaced: it came first).
+  assert.equal(X.readTarget(a, { ...ok, seen: seen('m1', 'm2', 'm3'), candidates: ['m1', 'm3', 'm2'] }), 'm3');
+  // Without the list (or not a list), only the newest, as before.
+  assert.equal(X.readTarget(a, { ...ok, candidates: undefined }), '');
+  assert.equal(X.readTarget(a, { ...ok, candidates: { length: 2, 0: 'm1', 1: 'm2' } }), '');
+  // A reply already confirmed or refused stops the search: nothing older than it is confirmed again.
+  assert.equal(X.readTarget(a, { ...ok, done: (id: string) => id === 'm2', seen: seen('m1'), candidates: ['m1', 'm2', 'm3'] }), '');
+  assert.equal(X.readTarget(a, { ...ok, done: (id: string) => id === 'm2' }), '', 'never twice');
+  assert.equal(X.readTarget(a, { ...ok, done: (id: string) => id === 'm1', seen: seen('m2') }), 'm2', 'one confirmed below the newest in sight does not stop it');
+  assert.equal(X.readTarget(a, { ...ok, done: (id: string) => id === 'm3' }), '', 'the newest confirmed covers them all');
+  // The same gates as for the newest.
+  for (const over of [{ pageVisible: false }, { obscured: true }, { threadId: 'thread-B' }]) assert.equal(X.readTarget(a, { ...ok, ...over }), '');
+  assert.equal(X.readTarget(X.activity(activity({ unread: 0, latestMessageId: 'm3' })), ok), '', 'nothing unread');
+  assert.equal(X.readTarget(X.activity(activity({ unread: null, latestMessageId: 'm3' })), ok), '');
+  assert.equal(X.readTarget(X.activity(activity({ unread: 1 })), ok), '', 'no newest reply named');
+  assert.equal(X.readTarget(X.activity(activity({ unread: 0, unreadHasMore: true, latestMessageId: 'm3' })), ok), 'm2');
+});
+
 test('memory reads keep proposed changes apart from saved content, retired entries last, and failures distinct from "nothing saved"', () => {
   const X = rules();
   const m = X.memory({ kind: 'taste', readStatus: 'partial', entries: [
@@ -985,16 +1011,20 @@ test('a reply drawn below the newest although it came first (under a follow-up i
   await p.advance(2000);
   assert.deepEqual(p.posts(), [], 'B is in sight, but A (below the view) is not: confirming B would mark A read');
   assert.ok(asked.includes('B'));
-  // The owner scrolls down to A (B leaves the view): still nothing, B is not in sight now.
+  // The owner scrolls down to A (B leaves the view): B is not in sight now, so not B; A itself, in sight, is
+  // confirmed (item 68: it came before B, so it covers only what came before it), and the dot stays.
   a.rect = { top: 300, bottom: 340 }; b.rect = { top: -200, bottom: -160 };
   p.thread.dispatchEvent(new Ev('scroll'));
   await p.advance(300); await p.advance(1000);
-  assert.deepEqual(p.posts(), []);
+  assert.deepEqual(p.posts().map((c: Any) => c.body.messageId), ['A']);
+  assert.deepEqual(p.reads, []);
   // Back up to B: A has been seen, so B is confirmed (and with it A, as the server's position is cumulative).
   a.rect = { top: 900, bottom: 940 }; b.rect = { top: 100, bottom: 140 };
   p.thread.dispatchEvent(new Ev('scroll'));
   await p.advance(300); await p.advance(1000);
-  assert.deepEqual(p.posts(), [{ path: '/xbot-api/bots/Ada/read', method: 'POST', body: { expectedThreadId: 'thread-A', messageId: 'B' } }]);
+  assert.deepEqual(p.posts().at(-1), { path: '/xbot-api/bots/Ada/read', method: 'POST', body: { expectedThreadId: 'thread-A', messageId: 'B' } });
+  assert.deepEqual(p.posts().map((c: Any) => c.body.messageId), ['A', 'B']);
+  assert.deepEqual(p.reads, [{ sel: ada, threadId: 'thread-A', messageId: 'B' }]);
 
   // Both in sight at once: confirmed straight away. A displaced reply that is not drawn at all has nothing to be seen and does not hold it up.
   asked = [];
@@ -1041,27 +1071,34 @@ test('item 49 (review 1, items 2–4): the newest reply being a cat\'s reaction,
   const p = page(route('rx'), { displacedBefore: hook(rows) });
   p.cx.select(ada);
   p.row('A', -300);
+  // u is the owner's row, drawn as app.js draws it (msg user).
   const host = p.row('u', 100), b = p.row('B', 900);
+  host.className = 'msg user';
   host.dataset.rx = 'rx';
   p.cx.observe(ada, 'thread-A', true);
   await settle();
   await p.advance(2000);
   assert.deepEqual(p.posts(), [], 'the reaction\'s row alone does not confirm the replies below it');
-  // Down to B (谢谢 out of sight): B is seen, but the reaction's own row is not in sight now.
+  // Down to B (谢谢 out of sight): B is seen, but the reaction's own row is not in sight now. Not the reaction;
+  // B itself, in sight, is confirmed (item 68: it came before the reaction, so it covers only what came before it).
   b.rect = { top: 300, bottom: 340 }; host.rect = { top: -200, bottom: -160 };
   p.thread.dispatchEvent(new Ev('scroll'));
   await p.advance(300); await p.advance(1000);
-  assert.deepEqual(p.posts(), []);
+  assert.deepEqual(p.posts().map((c: Any) => c.body.messageId), ['B']);
+  assert.deepEqual(p.reads, []);
   // 谢谢 in sight again, B seen on this page: confirmed, by the reaction's own ID.
   host.rect = { top: 100, bottom: 140 };
   p.thread.dispatchEvent(new Ev('scroll'));
   await p.advance(300); await p.advance(1000);
-  assert.deepEqual(p.posts(), [{ path: '/xbot-api/bots/Ada/read', method: 'POST', body: { expectedThreadId: 'thread-A', messageId: 'rx' } }]);
+  assert.deepEqual(p.posts().at(-1), { path: '/xbot-api/bots/Ada/read', method: 'POST', body: { expectedThreadId: 'thread-A', messageId: 'rx' } });
+  assert.deepEqual(p.posts().map((c: Any) => c.body.messageId), ['B', 'rx']);
   // No row of a cat's at all: the reaction's row decides alone.
   const only = [{ id: 'u', role: 'user', time: 'x', reactions: [{ id: 'rx', emoji: '🐾', mine: false, native_cat_id: 'c', time: 'y' }] }];
   const q = page(route('rx'), { displacedBefore: hook(only) });
   q.cx.select(ada);
-  q.row('u', 100).dataset.rx = 'rx';
+  const qh = q.row('u', 100);
+  qh.className = 'msg user';
+  qh.dataset.rx = 'rx';
   q.cx.observe(ada, 'thread-A', true);
   await settle();
   await q.advance(2000);
@@ -1073,6 +1110,7 @@ test('item 49 (review 1, items 2–4): the newest reply being a cat\'s reaction,
   f.cx.select(ada);
   f.row('A', -300); f.row('B', -100);
   const fh = f.row('u', 100), ff = f.row('F', 900);
+  fh.className = 'msg user';
   fh.dataset.rx = 'rx';
   f.cx.observe(ada, 'thread-A', true);
   await settle();
@@ -1284,6 +1322,301 @@ test('a late read answer for the thread or conversation the chat has left change
   await q.advance(900);
   assert.deepEqual(q.posts().map(c => c.body.messageId), ['m-A', 'm-bob', 'm-A']);
   assert.deepEqual(q.reads.at(-1), { sel: ada, threadId: 'thread-A', messageId: 'm-A' });
+});
+
+test('item 68: while the newest reply is not drawn or below the view, the newest cat reply in sight is confirmed; the dot stays and the count left is read again; back up, nothing more is sent; the newest in sight then clears it', async () => {
+  let unread = 3, hold: ReturnType<typeof deferred<Any>> | null = null, holdNext = false;
+  const left: Record<string, number> = { m1: 2, m2: 1, m3: 0 };
+  const p = page((path, method, body) => {
+    if (path.endsWith('/activity')) {
+      if (holdNext) { holdNext = false; hold = deferred<Any>(); return hold.promise; }
+      return activity({ unread, latestMessageId: 'm3' });
+    }
+    if (path.endsWith('/read') && method === 'POST') { unread = left[body.messageId]; return { threadId: body.expectedThreadId, readMessageId: body.messageId }; }
+    return {};
+  });
+  const activityReads = () => p.calls.filter(c => c.path.endsWith('/activity')).length;
+  p.cx.select(ada);
+  const m1 = p.row('m1', 100), m2 = p.row('m2', 300);
+  p.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await p.advance(400);
+  assert.deepEqual(p.posts(), [], 'not before a moment in sight');
+  const before = activityReads();
+  holdNext = true;
+  await p.advance(500);
+  assert.deepEqual(p.posts(), [{ path: '/xbot-api/bots/Ada/read', method: 'POST', body: { expectedThreadId: 'thread-A', messageId: 'm2' } }], 'm3 is not drawn yet: m2, the newest in sight');
+  assert.deepEqual(p.reads, [], 'the conversation\'s dot stays: m3 is still unread');
+  assert.equal(activityReads(), before + 1, 'the count left is read again');
+  assert.equal(p.cx.activity().unread, 3, 'not set to 0 meanwhile');
+  assert.match(textOf(p.strip()), /^3 条新回复/);
+  hold!.resolve(activity({ unread, latestMessageId: 'm3' }));
+  await settle();
+  assert.equal(p.cx.activity().unread, 1, 'the server\'s count');
+  assert.match(textOf(p.strip()), /^1 条新回复/);
+  // Back up to m1 (m2 below the view): m2 is confirmed already, so m1 is not sent.
+  m1.rect = { top: 300, bottom: 340 }; m2.rect = { top: 700, bottom: 740 };
+  p.thread.dispatchEvent(new Ev('scroll'));
+  await p.advance(300); await p.advance(2000);
+  assert.equal(p.posts().length, 1, 'never back past a reply already confirmed');
+  // m3 drawn below the view: still not confirmed, and nothing older is.
+  const m3 = p.row('m3', 900);
+  p.cx.touch();
+  p.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await p.advance(2000);
+  assert.equal(p.posts().length, 1);
+  // m3 in sight: confirmed, and with it the dot and the count clear.
+  m3.rect = { top: 400, bottom: 440 };
+  p.thread.dispatchEvent(new Ev('scroll'));
+  await p.advance(300); await p.advance(1000);
+  assert.deepEqual(p.posts().map(c => c.body.messageId), ['m2', 'm3']);
+  assert.deepEqual(p.reads, [{ sel: ada, threadId: 'thread-A', messageId: 'm3' }]);
+  assert.equal(p.cx.activity().unread, 0);
+  assert.equal(p.strip().hidden, true);
+
+  // The newest drawn but below the view from the start: the same, m2 first, then m3 once it is in sight.
+  unread = 3;
+  const q = page((path, method, body) => {
+    if (path.endsWith('/activity')) return activity({ unread, latestMessageId: 'm3' });
+    if (path.endsWith('/read') && method === 'POST') { unread = left[body.messageId]; return { threadId: body.expectedThreadId, readMessageId: body.messageId }; }
+    return {};
+  });
+  q.cx.select(ada);
+  const q1 = q.row('m1', 100), q2 = q.row('m2', 300), q3 = q.row('m3', 900);
+  q.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await q.advance(2000);
+  assert.deepEqual(q.posts().map(c => c.body.messageId), ['m2']);
+  assert.deepEqual(q.reads, []);
+  assert.equal(q.cx.activity().unread, 1);
+  q1.rect = { top: 200, bottom: 240 }; q2.rect = { top: 650, bottom: 690 }; q3.rect = { top: 1250, bottom: 1290 };
+  q.thread.dispatchEvent(new Ev('scroll'));
+  await q.advance(300); await q.advance(2000);
+  assert.deepEqual(q.posts().map(c => c.body.messageId), ['m2']);
+  q3.rect = { top: 500, bottom: 540 };
+  q.thread.dispatchEvent(new Ev('scroll'));
+  await q.advance(300); await q.advance(1000);
+  assert.deepEqual(q.posts().map(c => c.body.messageId), ['m2', 'm3']);
+  assert.deepEqual(q.reads, [{ sel: ada, threadId: 'thread-A', messageId: 'm3' }]);
+});
+
+test('item 68: the server\'s position may already be further on — that reply counts as confirmed too, and only the newest clears the dot', async () => {
+  // m1 is confirmed, but the server already holds m2 (read elsewhere): m2 is not sent once it comes into sight.
+  const ahead = (answer: string, latest = 'm3') => page((path, method, body) => {
+    if (path.endsWith('/activity')) return activity({ unread: 1, latestMessageId: latest });
+    if (path.endsWith('/read') && method === 'POST') return { threadId: body.expectedThreadId, readMessageId: answer };
+    return {};
+  });
+  const p = ahead('m2');
+  p.cx.select(ada);
+  const m1 = p.row('m1', 100), m2 = p.row('m2', 700);
+  p.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await p.advance(2000);
+  assert.deepEqual(p.posts().map(c => c.body.messageId), ['m1']);
+  assert.deepEqual(p.reads, []);
+  m1.rect = { top: -200, bottom: -160 }; m2.rect = { top: 300, bottom: 340 };
+  p.thread.dispatchEvent(new Ev('scroll'));
+  await p.advance(300); await p.advance(2000);
+  assert.deepEqual(p.posts().map(c => c.body.messageId), ['m1'], 'the position the server answered with is not asked about again');
+  // The server already holds the newest: that clears the dot, though the reply sent was an earlier one.
+  const q = ahead('m3');
+  q.cx.select(ada);
+  q.row('m1', 100);
+  q.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await q.advance(2000);
+  assert.deepEqual(q.posts().map(c => c.body.messageId), ['m1']);
+  assert.deepEqual(q.reads, [{ sel: ada, threadId: 'thread-A', messageId: 'm3' }]);
+  assert.equal(q.cx.activity().unread, 0);
+});
+
+test('item 68: only finished cat replies stand in for the newest — not a stopped reply, a reply still being written, an owner\'s or another person\'s row; a reply that failed does; a message of several bubbles is placed and seen by its last', async () => {
+  const route = (path: string, method: string, body: Any) => {
+    if (path.endsWith('/activity')) return activity({ unread: 2, latestMessageId: 'm-new' });
+    if (path.endsWith('/read') && method === 'POST') return { threadId: body.expectedThreadId, readMessageId: body.messageId };
+    return {};
+  };
+  // How a reply ended, drawn under its last bubble as chat-cards.js draws it.
+  const ended = (pg: ReturnType<typeof page>, row: El, label: string) => { row.append(pg.h('div', { className: 'lv-ended ck-ended' }, pg.h('span', { className: 'ck-ended-label' }, label))); return row; };
+  // All in sight; m-new is not drawn. Every row after m-a must be passed over.
+  const p = page(route);
+  p.cx.select(ada);
+  p.row('m-a', 40);
+  ended(p, p.row('m-stop', 100), '已停止');
+  p.row('m-live', 160).className = 'msg bot live';
+  p.row('m-own', 220).className = 'msg user';
+  p.row('m-sending', 280).className = 'msg user optimistic';
+  // A guard only: app.js draws only the owner's rows optimistic.
+  p.row('m-opt', 340).className = 'msg bot optimistic';
+  p.row('m-peer', 400).className = 'msg bot peer-msg';
+  p.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await p.advance(2000);
+  assert.deepEqual(p.posts().map(c => c.body.messageId), ['m-a']);
+  assert.deepEqual(p.reads, []);
+  // A reply that failed counts as the server counts it; a stopped one's first bubble does not make it count.
+  const q = page(route);
+  q.cx.select(ada);
+  q.row('m-a', 40);
+  ended(q, q.row('m-fail', 100), '这次没完成');
+  q.row('m-stop', 160);
+  ended(q, q.row('m-stop', 200), '已停止');
+  q.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await q.advance(2000);
+  assert.deepEqual(q.posts().map(c => c.body.messageId), ['m-fail']);
+  // Several bubbles: the message is placed by its last bubble (here drawn after m-y), and seen only when that one is.
+  const r = page(route);
+  r.cx.select(ada);
+  r.row('m-x', 40);
+  r.row('m-y', 100);
+  const lastBubble = r.row('m-x', 900);
+  r.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await r.advance(2000);
+  assert.deepEqual(r.posts().map(c => c.body.messageId), ['m-y'], 'm-x\'s first bubble in sight is not m-x seen');
+  lastBubble.rect = { top: 160, bottom: 200 };
+  r.thread.dispatchEvent(new Ev('scroll'));
+  await r.advance(300); await r.advance(1000);
+  assert.deepEqual(r.posts().map(c => c.body.messageId), ['m-y', 'm-x']);
+  const s = page(route);
+  s.cx.select(ada);
+  s.row('m-x', 40); s.row('m-y', 100); s.row('m-x', 160);
+  s.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await s.advance(2000);
+  assert.deepEqual(s.posts().map(c => c.body.messageId), ['m-x'], 'by its last bubble m-x is the newer of the two');
+  assert.deepEqual(s.reads, []);
+});
+
+test('item 68 (Codex P2 #1): the stand-ins go by the engine\'s order, not where they are drawn — a reply drawn below a newer one (under a follow-up it took in) never blocks it, and is never taken for the newer', async () => {
+  // What app.js hands over: displaced() on what it drew (chat-live-rules.js order()).
+  const window: Any = {};
+  vm.runInNewContext(read('client/public/chat-live-rules.js'), { window });
+  const L = window.ClowderLiveRules;
+  const hook = (rows: Any[]) => { const drawn = { messages: rows, order: L.order(rows, true), group: true }; return (id: string) => L.displaced(drawn, id); };
+  const left: Record<string, number> = { A: 4, B: 3, C: 2, D: 1, E: 0 };
+  const route = (latest: string, start: number) => {
+    let unread = start;
+    return (path: string, method: string, body: Any) => {
+      if (path.endsWith('/activity')) return activity({ unread, latestMessageId: latest });
+      if (path.endsWith('/read') && method === 'POST') { unread = (left[body.messageId] ?? 0) - (left[latest] ?? 0); return { threadId: body.expectedThreadId, readMessageId: body.messageId }; }
+      return {};
+    };
+  };
+  const scroll = async (pg: ReturnType<typeof page>) => { pg.thread.dispatchEvent(new Ev('scroll')); await pg.advance(300); await pg.advance(1000); };
+  const sent = (pg: ReturnType<typeof page>) => pg.posts().map((c: Any) => c.body.messageId);
+
+  // The engine's order is question, A, B, follow-up, C; A took the follow-up in, so the chat draws B, follow-up, A, C.
+  // C is the newest reply the activity names, below the view throughout.
+  const abc = [{ id: 'q', kind: 'person' }, { id: 'A', kind: 'bot', follows: 'f' }, { id: 'B', kind: 'bot' }, { id: 'f', kind: 'person' }, { id: 'C', kind: 'bot' }];
+  const shown = hook(abc);
+  assert.deepEqual(plain([shown('A'), shown('B'), shown('C')]), [[], ['A'], []], 'only B names A: drawn below B although it came first');
+  // Only A in sight (B above the view): A is confirmed.
+  const p = page(route('C', 3), { displacedBefore: shown });
+  p.cx.select(ada);
+  const b = p.row('B', -200), a = p.row('A', 300), c = p.row('C', 900);
+  p.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await p.advance(2000);
+  assert.deepEqual(sent(p), ['A']);
+  // B comes into sight, A still in sight: B is newer than A, so A being confirmed does not stop it.
+  b.rect = { top: 100, bottom: 140 };
+  await scroll(p);
+  assert.deepEqual(sent(p), ['A', 'B'], 'A, drawn below B, does not block B');
+  assert.deepEqual(p.reads, [], 'C is still unread');
+  // Back to A alone: B is confirmed, so A is not sent again.
+  b.rect = { top: -200, bottom: -160 }; a.rect = { top: 300, bottom: 340 };
+  await scroll(p);
+  assert.deepEqual(sent(p), ['A', 'B'], 'B confirmed: nothing older is sent again');
+  // C in sight at last: confirmed, and the dot clears.
+  c.rect = { top: 500, bottom: 540 };
+  await scroll(p);
+  assert.deepEqual(sent(p), ['A', 'B', 'C']);
+  assert.deepEqual(p.reads, [{ sel: ada, threadId: 'thread-A', messageId: 'C' }]);
+
+  // B and A in sight from the start, C below: B, the newer, is confirmed (with it A); never A.
+  const q = page(route('C', 3), { displacedBefore: shown });
+  q.cx.select(ada);
+  q.row('B', 100); q.row('A', 300); q.row('C', 900);
+  q.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await q.advance(2000);
+  assert.deepEqual(sent(q), ['B']);
+  await q.advance(2000);
+  assert.deepEqual(sent(q), ['B'], 'A is covered by B and not sent after it');
+  // B seen only while A is below the view: not B (A would be marked read unseen), and A comes first once seen.
+  const r = page(route('C', 3), { displacedBefore: shown });
+  r.cx.select(ada);
+  const rb = r.row('B', 100), ra = r.row('A', 700);
+  r.row('C', 1300);
+  r.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await r.advance(2000);
+  assert.deepEqual(sent(r), [], 'B in sight, A below the view: B would cover A unseen');
+  rb.rect = { top: -200, bottom: -160 }; ra.rect = { top: 300, bottom: 340 };
+  await scroll(r);
+  assert.deepEqual(sent(r), ['A']);
+  rb.rect = { top: 100, bottom: 140 }; ra.rect = { top: 700, bottom: 740 };
+  await scroll(r);
+  assert.deepEqual(sent(r), ['A', 'B'], 'A seen earlier on this page: B is confirmed');
+
+  // Several replies drawn above one that came before them all: A took the follow-up in after B and C were written,
+  // so the chat draws B, C, follow-up, A, D; D is the newest, below the view.
+  const abcd = [{ id: 'q', kind: 'person' }, { id: 'A', kind: 'bot', follows: 'f' }, { id: 'B', kind: 'bot' }, { id: 'C', kind: 'bot' }, { id: 'f', kind: 'person' }, { id: 'D', kind: 'bot' }];
+  const many = hook(abcd);
+  assert.deepEqual(plain([many('A'), many('B'), many('C'), many('D')]), [[], ['A'], ['A'], []], 'B and C both name A');
+  // B, C and A in sight: C, the newest of them, is confirmed — not A, though A is drawn lowest.
+  const s = page(route('D', 4), { displacedBefore: many });
+  s.cx.select(ada);
+  s.row('B', 100); s.row('C', 200); s.row('A', 300); s.row('D', 900);
+  s.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await s.advance(2000);
+  assert.deepEqual(sent(s), ['C']);
+  // A alone first, then C, then B: A, then C; B is older than C and is not sent.
+  const t = page(route('D', 4), { displacedBefore: many });
+  t.cx.select(ada);
+  const tb = t.row('B', -300), tc = t.row('C', -200), ta = t.row('A', 300);
+  t.row('D', 900);
+  t.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await t.advance(2000);
+  assert.deepEqual(sent(t), ['A']);
+  tc.rect = { top: 100, bottom: 140 };
+  await scroll(t);
+  assert.deepEqual(sent(t), ['A', 'C'], 'A, drawn below both, blocks neither');
+  tb.rect = { top: 100, bottom: 140 }; tc.rect = { top: 700, bottom: 740 }; ta.rect = { top: 900, bottom: 940 };
+  await scroll(t);
+  assert.deepEqual(sent(t), ['A', 'C'], 'B came before C, confirmed already');
+  assert.deepEqual(t.reads, []);
+  // A reply drawn after A that also came after B and C (D; E, the newest, not drawn yet): still the newest of them.
+  const v = page(route('E', 5), { displacedBefore: many });
+  v.cx.select(ada);
+  v.row('B', -300); v.row('C', 100); v.row('A', 200); v.row('D', 300);
+  v.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await v.advance(2000);
+  assert.deepEqual(sent(v), ['D'], 'B and C, put back before A, do not move past D');
+  // A name given twice counts once; a reply naming itself is passed over.
+  const w = page(route('D', 4), { displacedBefore: (id: string) => (id === 'B' ? ['A', 'A', 'B'] : []) });
+  w.cx.select(ada);
+  w.row('B', 100); w.row('A', 200); w.row('C', 300);
+  w.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await w.advance(2000);
+  assert.deepEqual(sent(w), ['C']);
+
+  // Names that contradict each other (never from displaced()): every drawn reply still stands in, as drawn.
+  const u = page(route('Z', 3), { displacedBefore: (id: string) => (id === 'X' ? ['Y'] : id === 'Y' ? ['X'] : []) });
+  u.cx.select(ada);
+  u.row('W', 100); u.row('X', 200); u.row('Y', 300);
+  u.cx.observe(ada, 'thread-A', true);
+  await settle();
+  await u.advance(2000);
+  assert.deepEqual(sent(u), ['Y']);
 });
 
 // ---------------------------------------------------------------- 记忆
