@@ -308,6 +308,15 @@
 
 **前端**：已完成并合入（第 65 项，`235d4ea3`）：由本机 Claude Code（`claude-opus-5-5`，xhigh）实现。`chat-cards*` 在带 `resetAgent` 的失败回复下渲染「改回默认设置」（重置途中跨重绘保持禁用态，重置成功后刷新列表、资料与当前对话并自动收起按钮）；孟加拉猫原因文案同步为「Antigravity 已停用」。经过 Codex（`gpt-6-astra`，xhigh）只读检视，4 条问题全部修正。全量 1014 项测试（1010 通过，4 项按原因跳过）通过。
 
+<a id="round-30"></a>
+### 第 30 轮 · 退掉模板库补丁 P005（2026-11-30）
+
+**内容**：完成待办 `T-41`。删除历史运行时补丁 `patches/0005-cat-templates.patch`（外置补丁由 6 个 / 37 个文件减至 5 个 / 33 个文件，`upstream.lock.json` 构建目录更新为 `.runtime/clowder-ai-fe632f8f-5p` 以免与运行中日常实例冲突），在保持 `/xbot-api/cat-templates` 与 `POST /xbot-api/bots` 接口零破坏兼容的前提下，将模板库完整迁回展示层并改调未打补丁的原生建猫接口。
+
+**后端与运行时**：已完成并合入（`c353f8a8`）：`CatTemplateStore` 将自定义模板、覆盖项、删除墓碑与创建幂等预留持久化于展示目录 `cat-templates.json`（带进程内队列与 PID 校验跨进程文件锁、原子替换写入，首次启动自动无损导入旧 `.cat-cafe/bot-cat-templates.json` 且不删改旧文件）；`BotBridge.createTemplateCat` 统一承载 `claude`、`codex`、`kimi`、`opencode` 四类本机 Agent 的完整模板建猫，在适配层确定性计算 `catId` 接入 `Computer.guard`，仅在目标猫种已存在于原生目录时传 `breedId`（否则传 `color` 并在展示层记录模板外观），调未打补丁 `POST /api/cats`。已在隔离 5 补丁真实运行时（确认 `/api/bot-cat-templates` 404）上通过端到端建猫、幂等重放与迁移验证；经过 Codex（`gpt-6-astra`，xhigh）两轮只读检视，7 条问题全部修正。全量 1017 项测试（1013 通过，4 项按原因跳过）通过。
+
+**前端**：无改动（契约完全兼容）。
+
 ## 部署记录
 
 部署的做法在 [验证环境与部署](../operations.md)。第 17、18 轮的部署、2026-11-26 日常实例换引擎和 2026-11-27 部署「同一时间只有一只猫」只写在上面各轮自己的记录里，换引擎的经过另见 [上游维护记录](upstream-records.md)。

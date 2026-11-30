@@ -660,12 +660,21 @@ test('a repeated creation request leaves the cat as the owner has it now', async
   } finally { await first.end(); }
 });
 
-test('the cat a template makes is named after the request key, as the engine\'s route does, so it can be blocked first', async () => {
-  const patch = readFileSync(new URL('../patches/0005-cat-templates.patch', import.meta.url), 'utf8');
-  assert.match(patch, /const catId = `bot-\$\{createHash\('sha256'\)\.update\(input\.idempotencyKey\)\.digest\('hex'\)\.slice\(0, 24\)\}`;/);
-  const source = readFileSync(new URL('../server/native/bridge.ts', import.meta.url), 'utf8');
-  assert.match(source, /expected = `bot-\$\{createHash\('sha256'\)\.update\(key\)\.digest\('hex'\)\.slice\(0, 24\)\}`/);
-  assert.equal(`bot-${createHash('sha256').update('k').digest('hex').slice(0, 24)}`.length, 28);
+test('the cat a template makes is named after the request key in the adapter, so it can be blocked first', async () => {
+  const { native, bridge, end } = app();
+  try {
+    await bridge.computer.set(native.cats[0]!, true);
+    const key = randomUUID();
+    const expected = `bot-${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
+    assert.equal(expected.length, 28);
+    const made = await bridge.createBot({
+      name: '模板阻断测试',
+      idempotencyKey: key,
+      catConfig: { runtimeId: 'codex', breed: { mode: 'explicit', breedId: 'maine-coon' }, model: { mode: 'inherit' }, effort: { mode: 'inherit' }, portrait: { roleDescription: '检查电脑默认阻断' } },
+    });
+    assert.equal(made.id, expected);
+    assert.equal((await bridge.computer.view(made)).on, false);
+  } finally { await end(); }
 });
 
 test('when the made cat still has the computer, each creation\'s own answer says so', async () => {

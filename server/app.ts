@@ -1,6 +1,6 @@
 import express, { type ErrorRequestHandler } from 'express';
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { ZodError } from 'zod';
 import { ApiError } from './errors.js';
 import { ProductStore } from './product-store.js';
@@ -28,7 +28,9 @@ export function createApp(options: { dataFile?: string; native?: NativeTransport
   const origins = new Set(options.allowedOrigins ?? [`http://127.0.0.1:${port}`, `http://localhost:${port}`, 'http://127.0.0.1:5173', 'http://localhost:5173']);
   const native = options.native ?? new NativeClient(`http://127.0.0.1:${process.env.BOT_NATIVE_PORT || 4331}`, `http://127.0.0.1:${port}`);
   const store = new ProductStore(options.dataFile ?? productDataFile(root));
-  const bridge = new BotBridge(native, store, options.workspace ?? resolve(nativeDataDir(root), 'workspace'), options.computer);
+  const workspace = options.workspace ?? resolve(nativeDataDir(root), 'workspace');
+  const legacyTemplateFile = options.workspace || !options.native ? join(workspace, '.cat-cafe', 'bot-cat-templates.json') : undefined;
+  const bridge = new BotBridge(native, store, workspace, options.computer, legacyTemplateFile);
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {

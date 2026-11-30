@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -11,80 +11,116 @@ import { NativeFixture } from './native-fixture.js';
 import type { NativeCat } from '../server/native/types.js';
 
 const config = {
-  runtimeId: 'codex', breed: { mode: 'auto' }, model: { mode: 'explicit', value: 'gpt-6-astra' },
-  effort: { mode: 'explicit', value: 'xhigh' }, portrait: { roleDescription: '检查配置', personality: '简洁', teamStrengths: '核对' },
+  runtimeId: 'codex', breed: { mode: 'auto' as const }, model: { mode: 'explicit' as const, value: 'gpt-6-astra' },
+  effort: { mode: 'explicit' as const, value: 'xhigh' }, portrait: { roleDescription: '检查配置', personality: '简洁', teamStrengths: '核对' },
 };
-const seed = { ...config, id: 'seed:maine-coon', name: '缅因猫', nameHint: '砚砚', revision: 7, source: { kind: 'native-seed', breedId: 'maine-coon', variantId: 'codex-default' } };
+
 class TemplateFixture extends NativeFixture {
-  template: any = seed;
   receipts = new Map<string, { payload: string; id: string }>();
+  roleDescriptionOverride?: string;
   override async request<T>(path: string, options: { method?: string; body?: any; headers?: Record<string, string> } = {}): Promise<T> {
-    if (path === '/api/cats' && options.method === 'POST' && options.headers?.['idempotency-key']) {
+    if (path.startsWith('/api/bot-cat-templates')) {
+      throw new Error(`Retired P005 endpoint must not be called: ${path}`);
+    }
+    if (path === '/api/cats' && options.method === 'POST') {
       this.calls.push({ path, method: 'POST', body: options.body });
       if (this.fail) throw this.fail;
-      const key = options.headers['idempotency-key'], payload = JSON.stringify(options.body);
-      const receipt = this.receipts.get(key);
-      if (receipt) {
-        if (receipt.payload !== payload) throw new ApiError(409, 'This creation request already belongs to a different configuration');
-        return { cat: structuredClone(this.cats.find(c => c.id === receipt.id)) } as T;
+      if (options.body.breedId && options.body.breedId !== options.body.catId && !this.cats.some(c => c.breedId === options.body.breedId)) {
+        throw new ApiError(400, `Unknown breedId "${options.body.breedId}"; choose an existing breed`);
+      }
+      const key = options.headers?.['idempotency-key'];
+      const payload = JSON.stringify(options.body);
+      if (key) {
+        const receipt = this.receipts.get(key);
+        if (receipt) {
+          if (receipt.payload !== payload) throw new ApiError(409, 'This creation request already belongs to a different configuration');
+          return { cat: structuredClone(this.cats.find(c => c.id === receipt.id)), idempotent: true } as T;
+        }
       }
       const cat = { ...options.body, id: options.body.catId, breedId: options.body.breedId ?? options.body.catId, configurationRevision: 'r1' } as NativeCat;
       this.cats.push(cat);
-      this.receipts.set(key, { payload, id: cat.id });
+      if (key) this.receipts.set(key, { payload, id: cat.id });
       return { cat: structuredClone(cat) } as T;
     }
-    if (path.startsWith('/api/bot-cat-templates') || path === '/api/cats/runtime-models') {
+    if (path === '/api/cats/runtime-models') {
       this.calls.push({ path, method: options.method || 'GET', body: options.body });
       if (this.fail) throw this.fail;
-      if (path.endsWith('/instantiate')) {
-        const c = options.body.catConfig;
-        let cat = this.cats.find(c => c.id === 'native-template-cat');
-        if (!cat) {
-          cat = { id: 'native-template-cat', name: options.body.name, displayName: options.body.name, breedId: c.breed.breedId ?? 'moonshot',
-            roleDescription: c.portrait.roleDescription, personality: c.portrait.personality, teamStrengths: c.portrait.teamStrengths,
-            clientId: 'openai', configurationSource: 'native_tool', defaultModel: c.model.value ?? '', cli: { effort: c.effort.value },
-            mentionPatterns: ['@test'], color: { primary: '#888', secondary: '#eee' } } as NativeCat;
-          this.cats.push(cat);
-        }
-        const ref = options.body.sourceTemplate;
-        return { cat, sourceTemplate: ref ? { ...ref, name: this.template.name } : null } as T;
-      }
-      if (path === '/api/cats/runtime-models') return { status: 'live', models: [{ value: 'gpt-6-astra', label: 'GPT', efforts: [{ value: 'xhigh', label: 'xhigh' }] }] } as T;
-      if (options.method === 'DELETE') return { status: 'ok' } as T;
-      if (path === '/api/bot-cat-templates' && (!options.method || options.method === 'GET')) {
-        return { templates: [this.template], breeds: [{ id: 'maine-coon', name: '缅因猫' }, { id: 'dragon-li', name: '狸花猫', color: { primary: '#556677', secondary: '#ddeeff' } }] } as T;
-      }
-      return { template: this.template } as T;
+      return { status: 'live', models: [{ value: 'gpt-6-astra', label: 'GPT', efforts: [{ value: 'xhigh', label: 'xhigh' }] }] } as T;
     }
-    return super.request(path, options);
+    const res = await super.request<any>(path, options);
+    if (path === '/api/cat-templates' && this.roleDescriptionOverride) {
+      res.templates = res.templates.map((tpl: any) =>
+        tpl.id === 'maine-coon' ? { ...tpl, roleDescription: this.roleDescriptionOverride } : tpl);
+    }
+    return res as T;
   }
 }
-async function setup(t: any) {
-  const dir = mkdtempSync(join(tmpdir(), 'template-api-')), native = new TemplateFixture();
-  const runtime = createApp({ native, dataFile: join(dir, 'presentation.json') });
-  const server = runtime.app.listen(0, '127.0.0.1'); await once(server, 'listening');
-  const address = server.address(); assert.ok(address && typeof address !== 'string');
+
+async function setup(t: any, { preSeedLegacy = false }: { preSeedLegacy?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'template-api-'));
+  const workspace = join(dir, 'workspace');
+  mkdirSync(workspace, { recursive: true });
+  if (preSeedLegacy) {
+    mkdirSync(join(workspace, '.cat-cafe'), { recursive: true });
+    writeFileSync(join(workspace, '.cat-cafe', 'bot-cat-templates.json'), JSON.stringify({
+      version: 1,
+      entries: {
+        'custom:migrated': {
+          id: 'custom:migrated', revision: 4, name: '迁入模板', nameHint: '迁迁',
+          runtimeId: 'codex', breed: { mode: 'explicit', breedId: 'maine-coon' },
+          model: { mode: 'inherit' }, effort: { mode: 'inherit' },
+          portrait: { roleDescription: '从旧工作区迁入' }, source: { kind: 'user' },
+        },
+      },
+      creations: {},
+    }));
+  }
+  const native = new TemplateFixture();
+  const runtime = createApp({ native, dataFile: join(dir, 'presentation.json'), workspace });
+  const server = runtime.app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
   const call = (path: string, method = 'GET', body?: unknown) => fetch(`http://127.0.0.1:${address.port}${path}`, {
     method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   t.after(async () => { await runtime.close(); await new Promise<void>(r => server.close(() => r())); rmSync(dir, { recursive: true, force: true }); });
-  return { ...runtime, native, call };
+  return { ...runtime, native, call, dir, workspace };
 }
 
-test('template CRUD forwards revisions to native storage without a product-side library', async t => {
+test('template CRUD runs in Bot presentation storage with CAS revisions and zero P005 calls', async t => {
   const r = await setup(t);
-  assert.equal((await (await r.call('/xbot-api/cat-templates')).json()).templates[0].id, seed.id);
+  const initial = await (await r.call('/xbot-api/cat-templates')).json();
+  const maine = initial.templates.find((tpl: any) => tpl.id === 'seed:maine-coon');
+  assert.ok(maine);
+  assert.equal(initial.templates.length, 8);
   assert.equal((await r.call('/xbot-api/cat-templates', 'POST', { ...config, name: '新模板', nameHint: '' })).status, 201);
-  assert.equal((await r.call('/xbot-api/cat-templates/seed%3Amaine-coon', 'PUT', { ...config, name: seed.name, nameHint: '', expectedRevision: 7 })).status, 200);
-  assert.equal(r.native.calls.at(-1)?.body.expectedRevision, 7);
-  await r.call('/xbot-api/cat-templates/seed%3Amaine-coon', 'DELETE', { expectedRevision: 8 });
-  assert.equal(r.native.calls.at(-1)?.path, '/api/bot-cat-templates/seed%3Amaine-coon');
-  assert.equal(r.native.calls.at(-1)?.body.expectedRevision, 8);
-  assert.equal('templates' in r.store.state, false);
-  r.native.fail = new ApiError(409, '模板已更新');
-  const conflict = await r.call('/xbot-api/cat-templates/seed%3Amaine-coon', 'PUT', {});
+  const putRes = await r.call('/xbot-api/cat-templates/seed%3Amaine-coon', 'PUT', {
+    ...config, name: maine.name, nameHint: '', expectedRevision: maine.revision,
+  });
+  assert.equal(putRes.status, 200);
+  const updated = (await putRes.json()).template;
+  assert.equal(updated.revision, maine.revision + 1);
+  const conflict = await r.call('/xbot-api/cat-templates/seed%3Amaine-coon', 'PUT', {
+    ...config, name: maine.name, nameHint: '', expectedRevision: maine.revision,
+  });
   assert.equal(conflict.status, 409);
-  assert.equal((await conflict.json()).error, '模板已更新');
+  await r.call('/xbot-api/cat-templates/seed%3Amaine-coon', 'DELETE', { expectedRevision: updated.revision });
+  assert.equal((await r.call('/xbot-api/cat-templates/seed%3Amaine-coon')).status, 404);
+  assert.equal('templates' in r.store.state, false);
+  assert.equal(existsSync(join(r.dir, 'cat-templates.json')), true);
+  assert.equal(r.native.calls.some(c => c.path.startsWith('/api/bot-cat-templates')), false);
+});
+
+test('non-destructive one-time migration preserves legacy P005 file and imports custom templates', async t => {
+  const r = await setup(t, { preSeedLegacy: true });
+  const list = await (await r.call('/xbot-api/cat-templates')).json();
+  const migrated = list.templates.find((tpl: any) => tpl.id === 'custom:migrated');
+  assert.ok(migrated);
+  assert.equal(migrated.name, '迁入模板');
+  assert.equal(migrated.revision, 4);
+  assert.equal(existsSync(join(r.workspace, '.cat-cafe', 'bot-cat-templates.json')), true);
+  assert.match(readFileSync(join(r.workspace, '.cat-cafe', 'bot-cat-templates.json'), 'utf8'), /迁入模板/);
 });
 
 test('model capabilities are native discovery results; arbitrary launch inputs are rejected', async t => {
@@ -98,47 +134,68 @@ test('model capabilities are native discovery results; arbitrary launch inputs a
 
 test('list, detail and create use factory defaults independently of the machine model catalog', async t => {
   const r = await setup(t);
-  // Revision emitted by P005 for this fixture. Real shipped seeds are covered by test:cat-templates-native.
-  const stock = { ...seed, revision: 171891737033789, model: { mode: 'explicit', value: 'gpt-5.3-codex' } };
-  r.native.template = stock;
   const list = await (await r.call('/xbot-api/cat-templates')).json();
+  const maine = list.templates.find((tpl: any) => tpl.id === 'seed:maine-coon');
   const { template } = await (await r.call('/xbot-api/cat-templates/seed%3Amaine-coon')).json();
-  assert.deepEqual(template, list.templates[0]);
-  assert.deepEqual(template, { ...stock, model: { mode: 'inherit' }, effort: { mode: 'inherit' },
-    breed: { mode: 'explicit', breedId: 'maine-coon' } });
+  assert.deepEqual(template, maine);
+  assert.deepEqual(template.model, { mode: 'inherit' });
+  assert.deepEqual(template.effort, { mode: 'inherit' });
+  assert.deepEqual(template.breed, { mode: 'explicit', breedId: 'maine-coon' });
   assert.equal(r.native.calls.some(c => c.path === '/api/cats/runtime-models'), false);
+
   const { id, revision, name, nameHint, source, ...catConfig } = template;
   const body = { name: '跟随本机', catConfig, sourceTemplate: { id, revision }, idempotencyKey: randomUUID() };
   assert.equal((await r.call('/xbot-api/bots', 'POST', body)).status, 201);
-  assert.deepEqual(r.native.calls.find(c => c.path.endsWith('/instantiate'))?.body, body);
+  const postCat = r.native.calls.findLast(c => c.path === '/api/cats' && c.method === 'POST')!;
+  // Native catalog had no maine-coon cat yet, so breedId is omitted on unpatched POST /api/cats.
+  assert.equal('breedId' in postCat.body, false);
   const detail = await (await r.call('/xbot-api/bots/跟随本机')).json();
   assert.deepEqual(detail.cat_config.model, { mode: 'inherit' });
   assert.deepEqual(detail.cat_config.effort, { mode: 'inherit' });
+  assert.equal(detail.templateId, 'maine-coon');
 
-  r.native.template = { ...stock, revision: stock.revision + 1 };
+  const putRes = await r.call('/xbot-api/cat-templates/seed%3Amaine-coon', 'PUT', {
+    ...catConfig, name, nameHint, model: { mode: 'explicit', value: 'gpt-6-astra' }, expectedRevision: revision,
+  });
+  assert.equal(putRes.status, 200);
   const edited = await (await r.call('/xbot-api/cat-templates')).json();
-  assert.deepEqual(edited.templates[0], r.native.template, 'saved pins keep their native revision and values');
+  const editedMaine = edited.templates.find((tpl: any) => tpl.id === 'seed:maine-coon');
+  assert.deepEqual(editedMaine.model, { mode: 'explicit', value: 'gpt-6-astra' });
+  assert.equal(editedMaine.revision, revision + 1);
 });
 
-test('creation preserves request identity, native configuration and separate avatar/provenance IDs', async t => {
+test('creation preserves request identity, native configuration, existing-breed joining, and separate avatar/provenance IDs', async t => {
   const r = await setup(t), idempotencyKey = randomUUID();
-  const body = { name: '配置猫', catConfig: config, sourceTemplate: { id: seed.id, revision: 7 }, idempotencyKey };
+  // Pre-seed a moonshot cat in native catalog so auto-inferred moonshot breed can join it.
+  r.native.cats.push({
+    id: 'existing-moonshot', name: '已有梵花', displayName: '已有梵花', breedId: 'moonshot',
+    roleDescription: '已有成员', clientId: 'kimi', defaultModel: '', mentionPatterns: ['@已有梵花'],
+    color: { primary: '#6B6F9E', secondary: '#E2E3F0' }, configurationRevision: 'r1',
+  } as NativeCat);
+  r.native.runtimes.push({ id: 'kimi', label: 'Kimi', clientId: 'kimi', installed: true, models: [], readiness: { status: 'configured', checkedAt: 1000 } });
+  const list = await (await r.call('/xbot-api/cat-templates')).json();
+  const moonshotSeed = list.templates.find((tpl: any) => tpl.id === 'seed:moonshot');
+  const kimiConfig = {
+    runtimeId: 'kimi', breed: { mode: 'auto' as const }, model: { mode: 'explicit' as const, value: 'kimi-code/kimi-for-coding' },
+    effort: { mode: 'inherit' as const }, portrait: { roleDescription: '检查配置', personality: '简洁', teamStrengths: '核对' },
+  };
+  const body = { name: '配置猫', catConfig: kimiConfig, sourceTemplate: { id: moonshotSeed.id, revision: moonshotSeed.revision }, idempotencyKey };
   const { idempotencyKey: omittedKey, ...withoutKey } = body;
   assert.equal((await r.call('/xbot-api/bots', 'POST', withoutKey)).status, 400, 'creation requires a client retry identity');
-  assert.equal(r.native.calls.some(c => c.path.endsWith('/instantiate')), false);
-  const response = await r.call('/xbot-api/bots', 'POST', body); assert.equal(response.status, 201);
-  assert.deepEqual(r.native.calls.find(c => c.path.endsWith('/instantiate'))?.body, body);
+  const response = await r.call('/xbot-api/bots', 'POST', body);
+  assert.equal(response.status, 201);
   assert.equal((await r.call('/xbot-api/bots', 'POST', body)).status, 201, 'a replay goes back to native receipt handling');
-  assert.equal(r.native.cats.length, 1);
-  const meta = r.store.bot('native-template-cat');
+  assert.equal(r.native.cats.length, 2);
+  const created = r.native.cats.find(c => c.name === '配置猫')!;
+  assert.equal(created.breedId, 'moonshot');
+  const meta = r.store.bot(created.id);
   assert.equal(meta.templateId, 'turkish-van');
   assert.equal(meta.avatarSeed, 'cat:turkish-van');
-  assert.equal(meta.sourceTemplate?.id, seed.id);
+  assert.equal(meta.sourceTemplate?.id, moonshotSeed.id);
   assert.equal('catConfig' in meta, false);
   const detail = await (await r.call('/xbot-api/bots/配置猫')).json();
-  assert.equal(detail.cat_config.model.value, 'gpt-6-astra');
-  assert.equal(detail.cat_config.effort.value, 'xhigh');
-  assert.equal(detail.source_template.id, seed.id);
+  assert.equal(detail.cat_config.model.value, 'kimi-code/kimi-for-coding');
+  assert.equal(detail.source_template.id, moonshotSeed.id);
   assert.equal((await r.call('/xbot-api/bots', 'POST', { ...body, runtimeId: 'codex' })).status, 400);
   assert.equal((await r.call('/xbot-api/bots', 'POST', { ...body, catConfig: { ...config, command: 'bad' } })).status, 400);
   assert.equal((await r.call('/xbot-api/bots/配置猫', 'PATCH', { catConfig: config })).status, 400);
@@ -157,39 +214,37 @@ test('OpenCode model lookup and template creation compose unpatched native endpo
   assert.equal(configured.status, 200);
   assert.deepEqual(await configured.json(), { status: 'configured', models: [], effortOptions: [], defaultModelSource: 'tool_config', message: 'configured_only' });
 
-  const ocTemplate = { ...seed, id: 'seed:dragon-li', name: '狸花猫', revision: 12, runtimeId: 'opencode', breed: { mode: 'explicit', breedId: 'dragon-li' }, model: { mode: 'inherit' }, effort: { mode: 'inherit' } };
-  r.native.template = ocTemplate;
+  const ocTemplate = (await (await r.call('/xbot-api/cat-templates/seed%3Adragon-li')).json()).template;
   const ocConfig = { runtimeId: 'opencode', breed: { mode: 'explicit', breedId: 'dragon-li' }, model: { mode: 'inherit' }, effort: { mode: 'inherit' }, portrait: { roleDescription: '写代码' } };
   assert.equal((await r.call('/xbot-api/bots', 'POST', { name: '错', catConfig: { ...ocConfig, effort: { mode: 'explicit', value: 'high' } }, idempotencyKey: randomUUID() })).status, 422);
-  assert.equal((await r.call('/xbot-api/bots', 'POST', { name: '旧模板', catConfig: ocConfig, sourceTemplate: { id: ocTemplate.id, revision: 11 }, idempotencyKey: randomUUID() })).status, 409);
+  assert.equal((await r.call('/xbot-api/bots', 'POST', { name: '旧模板', catConfig: ocConfig, sourceTemplate: { id: ocTemplate.id, revision: ocTemplate.revision - 1 }, idempotencyKey: randomUUID() })).status, 409);
 
   const key = randomUUID();
-  const body = { name: '小狸花', catConfig: ocConfig, sourceTemplate: { id: ocTemplate.id, revision: 12 }, idempotencyKey: key };
+  const body = { name: '小狸花', catConfig: ocConfig, sourceTemplate: { id: ocTemplate.id, revision: ocTemplate.revision }, idempotencyKey: key };
   const created = await r.call('/xbot-api/bots', 'POST', body);
   assert.equal(created.status, 201);
-  assert.equal(r.native.calls.some(c => c.path.endsWith('/instantiate')), false);
+  assert.equal(r.native.calls.some(c => c.path.startsWith('/api/bot-cat-templates')), false);
   const postCat = r.native.calls.findLast(c => c.path === '/api/cats' && c.method === 'POST')!;
   assert.equal(postCat.body.clientId, 'opencode');
-  assert.equal(postCat.body.breedId, 'dragon-li');
+  assert.equal('breedId' in postCat.body, false, 'omits breedId when dragon-li is not yet in native catalog');
   assert.equal(postCat.body.defaultModel, '');
   assert.equal(postCat.body.cli.command, '/opt/homebrew/bin/opencode');
   assert.equal(postCat.body.cli.effort, null);
 
   // Source template edited later: identical idempotent retry still succeeds without rejecting.
-  r.native.template = { ...ocTemplate, revision: 13 };
+  await r.call('/xbot-api/cat-templates/seed%3Adragon-li', 'PUT', {
+    ...ocConfig, name: ocTemplate.name, nameHint: ocTemplate.nameHint, expectedRevision: ocTemplate.revision,
+  });
   assert.equal((await r.call('/xbot-api/bots', 'POST', body)).status, 201);
   assert.equal(r.native.cats.length, 1);
 
-  // Lost response before store persistence + breed color change + template revision bump:
-  // retry replays original payload (no 409) and records original template provenance (rev 12, not 13).
-  const lostKey = randomUUID(), lostBody = { name: '小金渐层', catConfig: ocConfig, sourceTemplate: { id: ocTemplate.id, revision: 12 }, idempotencyKey: lostKey };
-  r.native.template = ocTemplate;
+  // Lost response before store persistence + template edit:
+  // retry replays original payload (no 409) and records original template provenance.
+  const latestOc = (await (await r.call('/xbot-api/cat-templates/seed%3Adragon-li')).json()).template;
+  const lostKey = randomUUID(), lostBody = { name: '小金渐层', catConfig: ocConfig, sourceTemplate: { id: latestOc.id, revision: latestOc.revision }, idempotencyKey: lostKey };
   const origReq = r.native.request.bind(r.native);
   let dropNextPost = true;
   r.native.request = (async (path: string, opts?: any) => {
-    if (path === '/api/bot-cat-templates' && (!opts?.method || opts.method === 'GET')) {
-      return { templates: [r.native.template], breeds: [{ id: 'dragon-li', name: '狸花猫', color: { primary: dropNextPost ? '#556677' : '#112233', secondary: '#ddeeff' } }] };
-    }
     const out = await origReq(path, opts);
     if (path === '/api/cats' && opts?.method === 'POST' && dropNextPost) {
       dropNextPost = false;
@@ -198,19 +253,92 @@ test('OpenCode model lookup and template creation compose unpatched native endpo
     return out;
   }) as typeof r.native.request;
   assert.equal((await r.call('/xbot-api/bots', 'POST', lostBody)).status, 503);
-  r.native.template = { ...ocTemplate, revision: 13, name: '改名后的狸花猫' };
+  await r.call('/xbot-api/cat-templates/seed%3Adragon-li', 'PUT', {
+    ...ocConfig, name: '改名后的狸花猫', nameHint: latestOc.nameHint, expectedRevision: latestOc.revision,
+  });
   const recovered = await r.call('/xbot-api/bots', 'POST', lostBody);
   assert.equal(recovered.status, 201);
   const lostCat = r.native.cats.find(c => c.name === '小金渐层')!;
-  assert.deepEqual(r.store.bot(lostCat.id).sourceTemplate, { id: ocTemplate.id, revision: 12, name: '狸花猫' });
+  assert.deepEqual(r.store.bot(lostCat.id).sourceTemplate, { id: latestOc.id, revision: latestOc.revision, name: latestOc.name });
 
   // Concurrent creations with the same name must not create two cats with duplicate names.
   r.native.request = origReq;
-  r.native.template = ocTemplate;
   const [c1, c2] = await Promise.all([
     r.call('/xbot-api/bots', 'POST', { name: '重名测试', catConfig: ocConfig, idempotencyKey: randomUUID() }),
     r.call('/xbot-api/bots', 'POST', { name: '重名测试', catConfig: ocConfig, idempotencyKey: randomUUID() }),
   ]);
   assert.deepEqual([c1.status, c2.status].sort(), [201, 409]);
   assert.equal(r.native.cats.filter(c => c.name === '重名测试').length, 1);
+});
+
+test('pending migrated reservation strips unavailable breedId persistently so retry matches native receipt', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'template-mig-retry-'));
+  const workspace = join(dir, 'workspace');
+  mkdirSync(join(workspace, '.cat-cafe'), { recursive: true });
+  const key = randomUUID();
+  const catId = `bot-${(await import('node:crypto')).createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
+  const req = {
+    name: '待落盘猫',
+    catConfig: { runtimeId: 'codex', breed: { mode: 'explicit' as const, breedId: 'maine-coon' }, model: { mode: 'inherit' as const }, effort: { mode: 'inherit' as const }, portrait: { roleDescription: '检查' } },
+    idempotencyKey: key,
+  };
+  const { botCatRequestHash } = await import('../server/native/cat-templates.js');
+  writeFileSync(join(workspace, '.cat-cafe', 'bot-cat-templates.json'), JSON.stringify({
+    version: 1,
+    entries: {},
+    creations: {
+      [key]: {
+        requestHash: botCatRequestHash(req),
+        payload: {
+          catId, name: '待落盘猫', displayName: '待落盘猫', nickname: '待落盘猫',
+          breedId: 'maine-coon', color: { primary: '#5B8C5A', secondary: '#D4E6D3' },
+          mentionPatterns: ['@待落盘猫', `@${catId}`], clientId: 'openai',
+          configurationSource: 'native_tool', defaultModel: '',
+          cli: { command: 'codex', effort: null, defaultArgs: [] },
+          roleDescription: '检查',
+        },
+        sourceTemplate: null,
+      },
+    },
+  }));
+  const native = new TemplateFixture();
+  const runtime = createApp({ native, dataFile: join(dir, 'presentation.json'), workspace });
+  const server = runtime.app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address(); assert.ok(address && typeof address !== 'string');
+  t.after(async () => { await runtime.close(); await new Promise<void>(r => server.close(() => r())); rmSync(dir, { recursive: true, force: true }); });
+  const call = (path: string, body: unknown) => fetch(`http://127.0.0.1:${address.port}${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const first = await call('/xbot-api/bots', req);
+  assert.equal(first.status, 201);
+  const second = await call('/xbot-api/bots', req);
+  assert.equal(second.status, 201, 'retry must freeze stripped payload and match native receipt without 409');
+  assert.equal(native.cats.length, 1);
+  assert.equal((await second.json()).native_id, catId);
+});
+
+test('recovery without a reservation strictly rejects changed runtimeId, effort, or portrait fields', async t => {
+  const r = await setup(t);
+  r.native.availableClients = [{ client: 'opencode', label: 'OpenCode', cli: 'opencode', installed: true, authenticated: true }];
+  const key = randomUUID();
+  const catId = `bot-${(await import('node:crypto')).createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
+  r.native.cats.push({
+    id: catId, name: '老OpenCode猫', displayName: '老OpenCode猫', breedId: catId,
+    roleDescription: '写代码', personality: '旧性格', teamStrengths: '旧擅长',
+    clientId: 'opencode', defaultModel: '', cli: { effort: null },
+    mentionPatterns: ['@老OpenCode猫'], color: { primary: '#888888', secondary: '#eeeeee' }, configurationRevision: 'r1',
+  } as NativeCat);
+  const baseConfig = {
+    runtimeId: 'opencode', breed: { mode: 'explicit' as const, breedId: 'dragon-li' },
+    model: { mode: 'inherit' as const }, effort: { mode: 'inherit' as const },
+    portrait: { roleDescription: '写代码', personality: '旧性格', teamStrengths: '旧擅长' },
+  };
+  assert.equal((await r.call('/xbot-api/bots', 'POST', { name: '老OpenCode猫', catConfig: { ...baseConfig, runtimeId: null }, idempotencyKey: key })).status, 409);
+  assert.equal((await r.call('/xbot-api/bots', 'POST', { name: '老OpenCode猫', catConfig: { ...baseConfig, portrait: { ...baseConfig.portrait, personality: '改了性格' } }, idempotencyKey: key })).status, 409);
+  assert.equal((await r.call('/xbot-api/bots', 'POST', { name: '老OpenCode猫', catConfig: { ...baseConfig, portrait: { roleDescription: '写代码' } }, idempotencyKey: key })).status, 409);
+  assert.equal((await r.call('/xbot-api/bots', 'POST', { name: '老OpenCode猫', catConfig: { ...baseConfig, effort: { mode: 'explicit', value: 'high' } }, idempotencyKey: key })).status, 409);
+  const ok = await r.call('/xbot-api/bots', 'POST', { name: '老OpenCode猫', catConfig: baseConfig, idempotencyKey: key });
+  assert.equal(ok.status, 201);
+  assert.equal((await ok.json()).native_id, catId);
 });

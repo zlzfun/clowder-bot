@@ -1,6 +1,6 @@
 # 正式前端：猫猫模板接口约定（2026-11-03）
 
-状态：已实现并通过真实 HTTP 联调。模板库与实例化由外置 `patches/0005-cat-templates.patch` 提供，Bot 路由只做协议适配；完整实现说明见 [后端设计](cat-templates-design.md)。
+状态：已实现并通过真实 HTTP 联调。补丁 P005 已退出：模板库与创建预约由 Bot 展示层存储（`cat-templates.json`）承载，默认种子来自未打补丁的原生 `GET /api/cat-templates` 与适配层 `faceTools`，按模板创建统一组合未打补丁的 `POST /api/cats`；完整实现说明见 [后端设计](cat-templates-design.md)。
 
 用户本轮要求：正式前端、每种猫一个默认模板、平铺列表、从零开始放最后、删除冗余说明。前端不能依赖 template-lab 的 fixture/sessionStorage。数据必须来自真实接口；失败明确显示，不能回退假成功。
 
@@ -48,13 +48,13 @@ interface Breed {id:string;name:string}
 ## 创建
 
 - POST `/xbot-api/bots` body `{name,catConfig:CatConfig,idempotencyKey:string,sourceTemplate?:{id,revision},avatar_seed?,timezone?}` → 沿用 `{name,native_id}`。`idempotencyKey` 必须是 UUID；相同请求重试复用同一个值，配置改变时生成新值。
-- 原生保存创建预约，并复用成员创建回执。超时后重试返回同一成员；同一键配不同请求返回 409。来源模板在首次预约前已改变时返回 409；预约成功后即使来源模板被修改或删除，原请求仍可安全重试。
+- 原生保存成员与创建回执，模板库在 Bot 展示层保存创建预约并复用原生 `POST /api/cats` 的 `memberCreationReceipt`。超时后重试返回同一成员；同一键配不同请求返回 409。来源模板在首次预约前已改变时返回 409；预约成功后即使来源模板被修改或删除，原请求仍可安全重试。
 - `catConfig` 是所选模板的独立副本，展开微调后发送修改后的值。`sourceTemplate` 只是来源/修订检查，模板不随猫猫一起改变。
 - 完全从零不传 sourceTemplate，配置项直接展开；有模板时默认收起。创建按钮禁用只基于必填/明确无法使用，不把未知模型自行判定成不存在。
 - 左上「＋」创建成功后关闭弹层并进入单聊。创建接口返回的是成员回执；打开空单聊会另外请求这只猫发送问候，回复或执行错误以原生消息记录为准。
 - 原 `templateId` 是头像/角色兼容字段，不能用它传新模板 ID。
 
-- OpenCode（`runtimeId: 'opencode'`）不经 `POST /api/bot-cat-templates/instantiate`（P005 仅列举 `claude`/`codex`/`kimi`）：`POST /xbot-api/bots` 组合读取 `/api/bot-cat-templates`、OpenCode 探测结果与未打补丁 `POST /api/cats`（带 `onboarding:clowder-bot-template:cat:<idempotencyKey>` 幂等键，显式 `effort` 返回 422），`POST /xbot-api/agents/opencode/models` 在已安装时返回 `{status:'configured', models:[], effortOptions:[], defaultModelSource:'tool_config', message:'configured_only'}`。
+- 全部受支持的本机 Agent（`claude`、`codex`、`kimi`、`opencode`）统一在 `BotBridge` 中组合未打补丁的 `GET /api/cat-templates`、Agent 探测、模型能力查询（`POST /api/cats/runtime-models`；`opencode` 按已安装探测返回 `{status:'configured', models:[], effortOptions:[], defaultModelSource:'tool_config', message:'configured_only'}`，显式 `effort` 返回 422）与未打补丁 `POST /api/cats`（带 `onboarding:clowder-bot-template:cat:<idempotencyKey>` 幂等键）：仅当原生目录中已存在该 `breedId` 时才传入 `breedId`，否则省略 `breedId` 并传入 `color`，由原生按新成员建猫。
 
 ## 已有猫猫
 

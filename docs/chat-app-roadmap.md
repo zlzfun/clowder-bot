@@ -59,5 +59,6 @@
 | 27 | [应用插件前提实测与微信状态事件订阅](history/chat-app-rounds.md#round-27) | 隔离实测核清 `clowder-bot` 部署下插件 MCP 四项前提；弹窗打开期间订阅微信 `plugin_operation_changed` 事件 |
 | 28 | [能力说明页更新与预览多态夹具](history/chat-app-rounds.md#round-28) | `/tour/` 补齐回复与表情回应、这台电脑、应用并重拍全套截图；预览夹具常驻支持未安装与未登录的猫 |
 | 29 | [接入 OpenCode 与失效模型一键恢复](history/chat-app-rounds.md#round-29) | 打通本机 OpenCode（解锁狸花猫与金渐层按模板领养）；显式旧模型报错时聊天内一键改回默认设置 |
+| 30 | [退掉模板库补丁 P005](history/chat-app-rounds.md#round-30) | 模板库无损迁入展示层存储，按模板完整建猫统一改调未打补丁 `POST /api/cats`，外置补丁减至 5 个 |
 
 第 6 轮是穿插在各轮之间做的收尾，「一条命令启动」和 2026-11-28 的文档整理没有编号。清单之外后来加进来的方向：表情回应（第 16 轮）、这台电脑（第 18 轮）、应用（第 19 轮）、配色（第 15 轮）。
