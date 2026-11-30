@@ -997,7 +997,7 @@ test('删除群聊 and the sidebar menu: 改名 and 删除群聊 only; deleting 
   one(page, 'pf-remove').click();
   layer = d.layer()!;
   // The consequences once each, before anything is sent (item 46 rewrote the sentence, not what it says).
-  assert.match(visibleText(layer), /删除「晨读」？它会从列表里消失，不能再打开。聊天记录和猫猫都还在。/);
+  assert.match(visibleText(layer), /删除「晨读」？它会从列表里消失。聊天记录和猫猫都还在，之后可以在设置里找回。/);
   const esc = one(layer, 'pf-card').key('Escape');
   assert.equal(esc.stopped, true, 'the drawer stays open');
   assert.equal(d.layer(), null);

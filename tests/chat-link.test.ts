@@ -93,6 +93,8 @@ function shell(hash: string, more: { sel?: Any; peer?: Any; search?: string; cov
     selectBot: (name: string) => { calls.push('selectBot:' + name); state.sel = { type: 'bot', id: name }; return more.slow && name === '小鲸鱼' ? new Promise<void>((done) => { release = done; }) : Promise.resolve(); },
     selectGroup: async (id: string) => { calls.push('selectGroup:' + id); state.sel = { type: 'group', id }; },
     refreshLists: async () => {}, refreshStatus: async () => {}, refreshNotes: async () => {}, refreshUpdate: async () => {},
+    // No reload by 刷新更新 left a chat to reopen (item 72: tests/group-restore-ui.test.ts).
+    reloadChat: () => null,
     renderMe: () => {}, showNoChat: () => calls.push('showNoChat'), syncPanelDefault: () => calls.push('syncPanelDefault'),
     linkReady: false,
   };

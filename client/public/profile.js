@@ -1162,7 +1162,7 @@
   function removeGroup(group, opener) {
     const name = R.trim(group.name) || "这个群聊";
     const L = dialog("删除群聊", opener);
-    L.body.append(node("p", "pf-lead", "删除「" + name + "」？它会从列表里消失，不能再打开。聊天记录和猫猫都还在。"));
+    L.body.append(node("p", "pf-lead", "删除「" + name + "」？它会从列表里消失。聊天记录和猫猫都还在，之后可以在设置里找回。"));
     const cancel = button("secondary", "取消", () => L.close());
     const go = node("button", "secondary pf-danger", "删除群聊");
     go.type = "submit";

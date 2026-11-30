@@ -86,6 +86,23 @@
 .oa-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--x-s3); margin-left: auto; }
 .setpage .oa-acts .btn[aria-disabled="true"] { opacity: .5; cursor: default; }
 
+/* 已删除的群聊 in 设置 → 通用 (group-restore.js; item 72): a card of its own,
+   the last in the pane, there only while it has rows or a read failed. A row is a
+   group's face as the sidebar draws it (the seam is the card's own fill), its
+   name on one line and 找回 at the end (app.css .setpage .btn); a failed read
+   is one quiet line with 重试. Busy buttons keep focus and look as a disabled
+   .btn does, as 头像's. */
+.gr-list[hidden], .gr-err-row[hidden] { display: none; }
+.gr-row .avatar.group.gr-face { --seat-seam: var(--x-fill-1); }
+.gr-row .gr-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setpage .gr-btn { flex: none; }
+.setpage .gr-btn[aria-disabled="true"], .setpage .gr-retry[aria-disabled="true"] { opacity: .5; cursor: default; }
+.gr-err-row { display: flex; align-items: center; gap: var(--x-s3); }
+.gr-err-row .error { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.setpage .gr-retry { flex: none; }
+.gr-list:not([hidden]) + .gr-err-row { margin-top: var(--x-s3); }
+.gr-said { overflow-wrap: anywhere; }
+
 /* 我's menu: right above the face, left edges aligned, inside the sidebar's
    column; the owner's name and this computer head it (not a control). */
 .account-menu { width: 208px; min-width: 0; left: 0; right: auto; bottom: calc(100% + 8px); }

@@ -213,12 +213,21 @@ export class NativeFixture implements NativeTransport {
       }
     } else if (parts[2] === 'cats' && parts[3] && method === 'PATCH') {
       const cat = this.cats.find(c => c.id === parts[3]); if (!cat) throw new ApiError(404, 'Missing cat'); Object.assign(cat, body); result = { cat };
+    } else if (url.pathname === '/api/threads' && method === 'GET') {
+      const showDeleted = url.searchParams.get('deleted') === 'true';
+      result = { threads: [...this.threads.values()].filter(t => showDeleted ? Boolean(t.deletedAt) : !t.deletedAt) };
     } else if (path === '/api/threads' && method === 'POST') {
       // Native answers a repeated creation key with the thread it made the first time.
       const made = body.idempotencyKey ? [...this.threads.values()].find(known => known.idempotencyKey === body.idempotencyKey) : undefined;
       // …and, like the pinned upstream, applies the request's members to it again.
       if (made && Array.isArray(body.preferredCats) && body.preferredCats.length) made.preferredCats = body.preferredCats;
       const thread = made ?? { ...body, id: randomUUID(), createdAt: Date.now() }; this.threads.set(thread.id, thread); result = thread;
+    } else if (parts[2] === 'threads' && parts[3] && parts[4] === 'restore' && parts.length === 5 && method === 'POST') {
+      const thread = this.threads.get(parts[3]);
+      if (!thread) throw new ApiError(404, 'Thread not found');
+      if (!thread.deletedAt) throw new ApiError(400, 'Thread is not deleted');
+      delete thread.deletedAt;
+      result = thread;
     } else if (parts[2] === 'threads' && parts[3] && parts.length === 4) {
       const thread = this.threads.get(parts[3]); if (!thread) throw new ApiError(404, 'Missing thread');
       if (method === 'PATCH') {

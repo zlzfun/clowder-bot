@@ -65,6 +65,23 @@ export class Workspaces {
     }
     return join(parent, name);
   }
+  get groupsRoot(): string {
+    return join(resolve(this.bridge.workspace), 'groups');
+  }
+  isGroupProjectPath(projectPath: unknown): boolean {
+    if (typeof projectPath !== 'string' || !projectPath || projectPath === 'default' || !isAbsolute(projectPath)) return false;
+    const roots = [this.groupsRoot];
+    try { roots.push(join(realpathSync(this.bridge.workspace), 'groups')); } catch {}
+    try { roots.push(realpathSync(this.groupsRoot)); } catch {}
+    let target = resolve(projectPath);
+    try { target = realpathSync(target); } catch {
+      try { target = join(realpathSync(dirname(target)), basename(target)); } catch {}
+    }
+    return roots.some(root => {
+      const r = relative(root, target);
+      return r !== '' && !isAbsolute(r) && r !== '..' && !r.startsWith(`..${sep}`);
+    });
+  }
   async catPath(catId: string) {
     if (!safeSegment(catId)) throw new ApiError(400, '猫猫目录标识无效');
     return this.nativeDirectory(await this.nativeDirectory(this.bridge.workspace, 'cats'), catId);
