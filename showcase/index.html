@@ -51,7 +51,7 @@
       <p class="t-eyebrow">clowder-bot 能做什么</p>
       <h1 id="hero-h"><span class="t-nowrap">挑一只猫，</span><span class="t-nowrap">说句话，</span><span class="t-nowrap">收结果。</span></h1>
       <p class="t-lead">clowder-bot 是在你自己电脑上运行的聊天软件。联系人是猫猫，可以单聊，也可以拉几只进一个群；回复由这台电脑上的 Claude Code、Codex 或其它模型写出，每只猫用哪一个，跟它的性格一样，是它自己带着的。</p>
-      <p class="t-honest"><span class="t-honest-k">关于示例</span>示例联系人里的对话是事先写好的，由一个脚本代替引擎回放；界面和适配层都是真的。装好的 clowder-bot 里，回复来自每只猫自己用的那个 Agent。示例假定这台电脑装着这个应用能接的三种 Agent（Claude Code、Codex、Kimi）；另外五只猫是照引擎里已有的猫摆进列表的，只为列表完整，不表示它们的 Agent 在这里跑过。</p>
+      <p class="t-honest"><span class="t-honest-k">关于示例</span>示例联系人里的对话是事先写好的，由一个脚本代替引擎回放；界面和适配层都是真的。装好的 clowder-bot 里，回复来自每只猫自己用的那个 Agent。示例假定这台电脑装着这个应用能接的四种 Agent（Claude Code、Codex、Kimi、OpenCode）；另外三只猫是照引擎里已有的猫摆进列表的，只为列表完整，不表示它们的 Agent 在这里跑过。</p>
       <p class="t-off" id="off">示例对话现在没在运行，下面的图照样能看。想点进对话里试：在项目目录运行 <code>npm run showcase</code>，打开它给出的 <code>/tour/</code> 地址。</p>
     </div>
 
@@ -82,13 +82,13 @@
     <div class="t-copy">
       <p class="t-host"><span class="t-host-k">第一次打开</span></p>
       <h2 id="a-start-h">打开就能聊</h2>
-      <p>第一次打开，它请你领一只猫猫回家：挑一只，起个名字。每只猫都带着自己的名字和性格，选中的那只在旁边有一张卡片：它坐在垫子上，写着它的品种、性格、擅长，和它用这台电脑上的哪个 Agent 思考：宪宪用 Claude Code，砚砚用 Codex，墨墨用 Kimi，别的猫用其它模型。这是猫自己带着的，不用另外选。</p>
+      <p>第一次打开，它请你领一只猫猫回家：挑一只，起个名字。每只猫都带着自己的名字和性格，选中的那只在旁边有一张卡片：它坐在垫子上，写着它的品种、性格、擅长，和它用这台电脑上的哪个 Agent 思考：宪宪用 Claude Code，砚砚用 Codex，墨墨用 Kimi，小狸花和金哥用 OpenCode，别的猫用其它模型。这是猫自己带着的，不用另外选。</p>
       <p>它要用的 Agent 这台电脑上没装、没登录或者暂不支持时，这只猫现在领不了：它排在后面，小一号，脚下一圈虚线；选中它，卡片上它的 Agent 标着「暂不支持」「未安装」或「未登录」，旁边一个「自定义」按钮，带着它的长相去自定义。「自定义」也是其中一个选项：长相从这些猫里挑，做什么、什么性格、用这台电脑上的哪个 Agent 都自己定。选几只猫猫就是一个群聊，群名可以不填。</p>
       <p class="t-try"><span class="t-try-k">怎么试</span>点左栏上方的「＋」（新建），在弹窗里切换「猫猫」或「群聊」</p>
       <div class="t-actions" hidden><a class="t-btn" href="/" data-app>打开 clowder-bot</a></div>
     </div>
     <figure class="t-fig t-pair t-pair-wide">
-      <picture class="t-main t-float" style="--t-r: 20px"><source srcset="shots/new-cat-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/new-cat-light.png" width="760" height="400" decoding="async" alt="「新建」弹窗的「猫猫」一边（右上角可以切到「群聊」）：左边是可以选的猫，上面一行是宪宪、砚砚、墨墨和「自定义」，各坐在一个小垫子上；隔开一段，下面一行小一号、淡一些、脚下一圈虚线的是烁烁、鲸鲸、小狸花、斑斑和金哥，没有文字标注；右边是选中的墨墨的卡片：梵花猫，用 Kimi，它的性格和擅长，卡片下面名字填着「年糕」，然后是「创建」按钮。"></picture>
+      <picture class="t-main t-float" style="--t-r: 20px"><source srcset="shots/new-cat-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/new-cat-light.png" width="760" height="420" decoding="async" alt="「新建」弹窗的「猫猫」一边（右上角可以切到「群聊」）：左边是可以选的猫，宪宪、砚砚、墨墨、小狸花、金哥各坐在一个小垫子上，「自定义」排在它们后面；隔开一段，下面一行小一号、淡一些、脚下一圈虚线的是烁烁、鲸鲸和斑斑，没有文字标注；右边是选中的小狸花的卡片：狸花猫坐在它自己颜色的垫子上，用 OpenCode，它的性格和擅长，卡片下面名字填着「年糕」，然后是「创建」按钮。"></picture>
       <picture class="t-inset t-float" style="--t-r: 14px"><source srcset="shots/new-cat-away-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/new-cat-away-light.png" width="362" height="223" decoding="async" alt="选中烁烁时的卡片：暹罗猫坐在一圈虚线上，它的 Agent 标着「AGY Native · 暂不支持」，下面是它的性格和擅长，再下面一个「自定义」按钮。"></picture>
     </figure>
   </section>
@@ -114,12 +114,14 @@
       <p class="t-host"><span class="t-host-face" data-face="maine-coon" aria-hidden="true"></span>在「砚砚」的对话里</p>
       <h2 id="a-cards-h">卡片、清单、差异</h2>
       <p>猫猫交来的不只是文字。审查结论是一张卡片，要改的事是一份清单，代码改动画成差异，都在对话里直接看。</p>
-      <p class="t-try"><span class="t-try-k">怎么试</span>点「看它现场演示」，它再审一段代码，交来新的结论</p>
-      <div class="t-actions" hidden><button type="button" class="t-btn t-btn-primary" data-play="砚砚">看它现场演示</button><a class="t-btn" data-chat="砚砚">打开这个对话</a></div>
+      <p>做到一半要问你的，也是一张卡片：点一个选项或自己写一句，按「提交回答」，它就接着做。</p>
+      <p class="t-try"><span class="t-try-k">怎么试</span>最后那张卡片在问测试在哪个环境跑：点「预发」，再按「提交回答」，看它接着跑完</p>
+      <div class="t-actions" hidden><a class="t-btn t-btn-primary" data-chat="砚砚">打开这个对话</a><button type="button" class="t-btn" data-play="砚砚">看它现场演示</button></div>
       <p class="t-note" role="status"></p>
     </div>
-    <figure class="t-fig">
-      <picture><source srcset="shots/cards-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/cards-light.png" width="708" height="699" decoding="async" alt="砚砚的回复：一张「审查结论：先改再合」的卡片，列着必改 2 处、建议 1 处；下面是「上线前要改的」三项清单，和 save.js 的代码差异（+6 −1）。"></picture>
+    <figure class="t-fig t-pair t-pair-wide">
+      <picture class="t-main"><source srcset="shots/cards-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/cards-light.png" width="708" height="699" decoding="async" alt="砚砚的回复：一张「审查结论：先改再合」的卡片，列着必改 2 处、建议 1 处；下面是「上线前要改的」三项清单，和 save.js 的代码差异（+6 −1）。"></picture>
+      <picture class="t-inset t-float" style="--t-r: 16px"><source srcset="shots/cards-ask-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/cards-ask-light.png" width="440" height="310" decoding="async" alt="砚砚对话最后的卡片：「砚砚有件事要问你」，问测试在哪个环境跑；选项是「测试」（本地的测试数据，几十秒跑完）和「预发」（接近线上的配置，要几分钟），下面一行「其他…」可以自己写，按钮是「拒绝」和「提交回答」。"></picture>
     </figure>
   </section>
 
@@ -163,8 +165,8 @@
       <p class="t-note" role="status"></p>
     </div>
     <figure class="t-fig t-pair">
-      <picture class="t-main"><source srcset="shots/reminder-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/reminder-light.png" width="720" height="649" decoding="async" alt="鲸鲸的对话：两次到点的「提醒：看一眼当天的日程」，各在自己的时间下面，后面跟着它的早安；最下面一张「鲸鲸想设一个定时 · 写周报 · 每周五 17:00」的卡片，按钮是「不用」和「设上」。"></picture>
-      <picture class="t-inset t-float"><source srcset="shots/reminder-tab-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/reminder-tab-light.png" width="384" height="238" decoding="async" alt="鲸鲸资料里的「定时」页：「看当天的日程 · 每天 09:00」，已启用。"></picture>
+      <picture class="t-main"><source srcset="shots/reminder-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/reminder-light.png" width="720" height="487" decoding="async" alt="鲸鲸的对话：今天 09:00 到点的「提醒：看一眼当天的日程」，在它的时间下面，后面跟着它的早安；你说每周五下午 5 点再提醒你写周报，最下面一张「鲸鲸想设一个定时 · 写周报 · 每周五 17:00」的卡片，按钮是「不用」和「设上」。"></picture>
+      <picture class="t-inset t-float"><source srcset="shots/reminder-tab-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/reminder-tab-light.png" width="384" height="242" decoding="async" alt="鲸鲸资料里的「定时」页：「看当天的日程 · 每天 09:00」，已启用。"></picture>
     </figure>
   </section>
 
@@ -189,13 +191,13 @@
       <p class="t-host"><span class="t-host-face" data-face="bengal" aria-hidden="true"></span>在「斑斑」的对话里</p>
       <h2 id="a-honest-h">没做完也如实说</h2>
       <p>没写完的回复会说清楚：这次没完成、中途被打断，还是你停下的。可以看详情，也可以再发一次。</p>
-      <p>对话里暂时画不出来的内容，会写「还有 1 项内容暂时无法显示」，不会悄悄丢掉。</p>
+      <p>它发来的语音在对话里直接播放；交互预览这类暂时画不出来的内容，会写「还有 1 项内容暂时无法显示」，不会悄悄丢掉。</p>
       <p class="t-try"><span class="t-try-k">怎么试</span>看它现场演示：先失败一次，点「再发一次」就成了</p>
       <div class="t-actions" hidden><button type="button" class="t-btn t-btn-primary" data-play="斑斑">看它现场演示</button><a class="t-btn" data-chat="斑斑">打开这个对话</a></div>
       <p class="t-note" role="status"></p>
     </div>
     <figure class="t-fig">
-      <picture><source srcset="shots/honest-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/honest-light.png" width="720" height="685" decoding="async" alt="斑斑的对话：一条「这次没完成」、一条「中途被打断」，各带「详情」和「再发一次」；最后的回复带一张卡片，下面写着「还有 1 项内容暂时无法显示」。"></picture>
+      <picture><source srcset="shots/honest-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/honest-light.png" width="720" height="699" decoding="async" alt="斑斑的对话：一条「这次没完成」、一条「中途被打断」，各带「详情」和「再发一次」；最后的回复说还录了一段语音讲解、外加一个交互预览，下面是一张卡片和「语音讲解」的播放条，再下面写着「还有 1 项内容暂时无法显示」。"></picture>
     </figure>
   </section>
 
@@ -281,19 +283,20 @@
       <article class="t-tile" aria-labelledby="t-list-h">
         <h3 id="t-list-h">联系人列表</h3>
         <p>最后一句和时间，最近聊的在上面；未读有数字，标签页的标题里也有；等你确认的写在行上，置顶的猫在最上面，没发出去的话各留各的。</p>
-        <picture class="t-tile-pic"><source srcset="shots/list-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/list-light.png" width="280" height="635" decoding="async" alt="侧栏的联系人列表：置顶的宪宪在最上面；鲸鲸有 2 条未读、写着「等你确认」，小狸花也在等你确认；烁烁、墨墨、砚砚等各有最后一句和时间；隔开一段是群聊，「产品评审」有 3 条未读。"></picture>
+        <picture class="t-tile-pic"><source srcset="shots/list-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/list-light.png" width="280" height="635" decoding="async" alt="侧栏的联系人列表：置顶的宪宪在最上面；鲸鲸有 2 条未读、写着「等你确认」，小狸花和砚砚也在等你确认；烁烁、墨墨、斑斑、金哥各有最后一句和时间；隔开一段是群聊，「产品评审」有 3 条未读。"></picture>
       </article>
       <article class="t-tile" aria-labelledby="t-profile-h">
         <h3 id="t-profile-h">资料页</h3>
-        <p>点顶栏的名字或对话里猫的头像，资料就在聊天旁边打开，两边都能接着用；右上角 × 关上，点它的头像改资料。资料、文件、记忆、定时；用哪个 Agent、哪个模型，收在「高级」里，平时用不到。</p>
+        <p>点顶栏的名字或对话里猫的头像，资料就在聊天旁边打开，两边都能接着用；右上角 × 关上，点它的头像改资料。资料、文件、记忆、定时；历史对话可以重命名、删除；用哪个 Agent、哪个模型，收在「高级」里，平时用不到。</p>
         <picture class="t-tile-pic t-float"><source srcset="shots/profile-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/profile-light.png" width="384" height="491" decoding="async" alt="宪宪的资料页：右上角是 ×，鼠标停在它的头像上，头像角上出现一支笔；最上面是它负责什么，下面是开着的「置顶」和「可以用这台电脑」、新对话和历史对话，收起的「高级」，最下面是「删除猫猫」。"></picture>
       </article>
       <article class="t-tile t-tile-wide" aria-labelledby="t-notify-h">
         <div>
           <h3 id="t-notify-h">通知</h3>
           <p>在设置里打开桌面通知：别的对话有了回复，或有事等你确认，就提醒你。正在看的对话不提醒，也没有声音。</p>
+          <p>同一页还能换上你自己的头像，删掉的群聊也在这里找回。</p>
         </div>
-        <picture class="t-tile-pic t-float" style="--t-r: 18px"><source srcset="shots/notify-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/notify-light.png" width="820" height="457" decoding="async" alt="设置的「通用」页：主题「跟随系统」，下面是十一套配色，再下面是「桌面通知」的开关。"></picture>
+        <picture class="t-tile-pic t-float" style="--t-r: 18px"><source srcset="shots/notify-dark.png" media="(prefers-color-scheme: dark)"><img src="shots/notify-light.png" width="652" height="539" decoding="async" alt="设置的「通用」页：最上面是你的头像和「上传头像」，下面是主题「跟随系统」和十一套配色，再下面是「桌面通知」的开关。"></picture>
       </article>
     </div>
   </section>

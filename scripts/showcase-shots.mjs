@@ -25,9 +25,9 @@
 // typed into each page) to use this computer and is caught while the 在用电脑
 // step shows; later it plays its demo (the reply is caught while it is being
 // written); and the contact list is taken first, before opening a chat clears
-// its unread count. The rest only look: the emoji row over a message is opened
-// and closed without picking, the 这台电脑 question for another cat is
-// cancelled, 应用 is opened and closed. 应用 is taken with 微信's drawn mark
+// its unread count. The rest only look: 砚砚's question is left unanswered, the
+// emoji row over a message is opened and closed without picking, the 这台电脑
+// question for another cat is cancelled, 应用 is opened and closed. 应用 is taken with 微信's drawn mark
 // ({"wechat": "icon-off"}, put back afterwards), not the icon of whatever
 // computer retakes it. The cats are called by their names (宪宪, 砚砚,
 // 烁烁…: what their templates call them). ONLY=live,group retakes some (the
@@ -172,13 +172,14 @@ try {
 
   // 打开就能聊: 新建 (the round ＋ at the top of the sidebar) opens the dialog on its 猫猫 side: the cats at the left
   // (those that can come home and 自定义, then, set apart, smaller and over dashed cushions, those that cannot), a cat
-  // whose Agent is here picked (梵花猫, Kimi) with its card at the right, a name typed; then, cropped to that card, a cat
-  // whose Agent the app cannot connect (暹罗猫): its Agent mark saying 暂不支持, and the one way on, 自定义.
+  // whose Agent is here picked (狸花猫, on this computer's OpenCode; its card in its own colours, item 71) with its card
+  // at the right, a name typed; then, cropped to that card, a cat whose Agent the app cannot connect (暹罗猫): its Agent
+  // mark saying 暂不支持, and the one way on, 自定义.
   if (wanted('new-cat')) {
     await both(async (page) => {
       await page.locator('#side-new').click();
       await page.waitForSelector('.qc-card .qc-face');
-      await page.locator('.qc-card .qc-face[data-face="turkish-van"]').click();
+      await page.locator('.qc-card .qc-face[data-face="dragon-li"]').click();
       await page.locator('.qc-card').getByLabel('名字', { exact: true }).fill('年糕');
       await page.waitForTimeout(400);
     });
@@ -189,10 +190,14 @@ try {
     await both(page => page.locator('.qc-card').getByRole('button', { name: '取消', exact: true }).click());
   }
 
-  // 卡片、清单、差异: 砚砚's review, a card, a checklist and a code diff in the chat.
+  // 卡片、清单、差异: 砚砚's review, a card, a checklist and a code diff in the chat; then, at the end of the chat, the
+  // question it asks before it runs the tests (the engine's runtime interaction, drawn as a card, item 59), cropped to
+  // that card. It is only looked at: nothing is picked or sent, so it still waits for whoever opens the chat next.
   if (wanted('cards')) {
     await both(async (page) => { await open(page, '砚砚'); await page.locator('#thread .msg:has(.ck-diff)').first().scrollIntoViewIfNeeded(); });
     await shoot('cards', async page => around(page, ['#thread .msg:has(.ck-diff)'], 14, await column(page)));
+    await both(async (page) => { await thread(page, 'bottom'); await page.locator('#thread .ck-approval .approval.ck-ask').last().waitFor(); });
+    await shoot('cards-ask', page => around(page, ['#thread .ck-approval .approval.ck-ask'], 0));
   }
 
   // 选项直接点: 烁烁's multiple choice with two picked, not yet sent.
@@ -214,10 +219,11 @@ try {
     await both(closePanel);
   }
 
-  // 说一句就设提醒: 鲸鲸, a reminder come due (after its time divider) and the one still waiting, and its 定时.
+  // 说一句就设提醒: 鲸鲸, today's reminder come due (after its time divider; yesterday's, the same words, is left out to keep
+  // the set small) and the one still waiting, and its 定时.
   if (wanted('reminder')) {
     await both(async (page) => { await open(page, '鲸鲸'); await thread(page, 'bottom'); });
-    await shoot('reminder', async page => around(page, ['#thread .tdiv:has(+ .ck-reminder)', '@last:1'], 20, { ...(await column(page)), y0: 64 }));
+    await shoot('reminder', async page => around(page, ['#thread .ck-reminder ~ .ck-reminder', '@last:1'], 20, { ...(await column(page)), y0: 64 }));
     await both(page => drawer(page, '鲸鲸', '定时'));
     await shoot('reminder-tab', panel);
     await both(closePanel);
@@ -240,10 +246,15 @@ try {
     await both(closePanel);
   }
 
-  // 没做完也如实说: 斑斑, a reply that did not finish, one interrupted, content that cannot be drawn yet.
+  // 没做完也如实说: 斑斑, a reply that did not finish, one interrupted, then the reply with its card, the voice note it
+  // recorded (item 64) and the one item it cannot draw yet. From the first reply that did not finish to the end (the whole
+  // chat is taller than the conversation's space now), above the composer.
   if (wanted('honest')) {
-    await both(async (page) => { await open(page, '斑斑'); await thread(page, 'top'); });
-    await shoot('honest', async page => around(page, ['#thread .thread-inner > .msg'], 20, await column(page)));
+    await both(async (page) => { await open(page, '斑斑'); await thread(page, 'bottom'); });
+    await shoot('honest', async page => {
+      const space = await page.locator('#thread').boundingBox();
+      return around(page, ['#thread .thread-inner > .msg.bot', '#thread .thread-inner > .msg.bot ~ .msg'], 20, { ...(await column(page)), y0: 64, y1: space.y + space.height });
+    });
   }
 
   // 找得到: ⌘K, 纸页感.
@@ -309,11 +320,13 @@ try {
       await page.locator('#setpage .setnav [data-set="general"]').click();
       await page.waitForTimeout(500);
     });
-    // The dialog down to the end of its rows (it is taller than what 通用 holds).
+    // The dialog's 通用 page (your face and 上传头像, the theme and palettes, 桌面通知), from the edge of its menu down to the
+    // end of its rows (it is taller than what 通用 holds). The menu at its left is left out to keep the set small.
     await shoot('notify', async page => {
       const box = await around(page, ['#setpage'], 0);
-      const end = await page.evaluate(() => Math.max(...[...document.querySelectorAll('#setpage .setmain .setrow')].filter(n => n.getBoundingClientRect().height).map(n => n.getBoundingClientRect().bottom)));
-      return { ...box, height: Math.min(box.height, Math.ceil(end + 48 - box.y)) };
+      const [end, menu] = await page.evaluate(() => [Math.max(...[...document.querySelectorAll('#setpage .setmain .setrow')].filter(n => n.getBoundingClientRect().height).map(n => n.getBoundingClientRect().bottom)),
+        Math.ceil(document.querySelector('#setpage .setnav').getBoundingClientRect().right)]);
+      return { x: menu, y: box.y, width: box.x + box.width - menu, height: Math.min(box.height, Math.ceil(end + 48 - box.y)) };
     });
     await both(page => page.locator('#settings-close').click());
   }

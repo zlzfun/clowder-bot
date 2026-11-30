@@ -90,7 +90,7 @@ test('the cats are called by their names wherever the page shows or says one; on
   for (const [where, said] of [['the opening', lead], ['打开就能聊', start], ['底下是什么', under.replace(/<ol[\s\S]*<\/ol>/, '')], ['its last box', /<ol[\s\S]*<\/ol>/.exec(under)![0]]] as const) {
     assert.match(said, /其它模型/, where);
   }
-  assert.match(start, /宪宪用 Claude Code，砚砚用 Codex，墨墨用 Kimi，别的猫用其它模型/);
+  assert.match(start, /宪宪用 Claude Code，砚砚用 Codex，墨墨用 Kimi，小狸花和金哥用 OpenCode，别的猫用其它模型/);
   // A cat whose Agent is not usable here cannot come home as it is: the layout says so (set apart, smaller, a dashed
   // cushion), its Agent mark names why, its card's 自定义 is the way on, and 自定义 is one of the options beside the
   // cats (docs/xbot-frontend.md items 44, 45) — said once, in 打开就能聊, without the words the owner found machine-made.
@@ -101,10 +101,11 @@ test('the cats are called by their names wherever the page shows or says one; on
   assert.doesNotMatch(read('README.md'), /现在就能领|按原样领不了|接不上|只借它的长相/);
   assert.doesNotMatch(start.replace(/\salt="[^"]*"/g, ''), /点「自定义」/, '自定义 is not a switch to press');
   assert.ok(prose.length > 0);
-  // 关于示例: the showcase's computer has the three tools the app can connect; the other five are placed for the list, not seen running.
+  // 关于示例: the showcase's computer has the four tools the app can connect (item 75: OpenCode too); the other three are
+  // placed for the list, not seen running.
   const honest = /<p class="t-honest">([\s\S]*?)<\/p>/.exec(html)![1];
-  assert.match(honest, /三种 Agent（Claude Code、Codex、Kimi）/);
-  assert.match(honest, /另外五只猫是照引擎里已有的猫摆进列表的，只为列表完整，不表示它们的 Agent 在这里跑过/);
+  assert.match(honest, /四种 Agent（Claude Code、Codex、Kimi、OpenCode）/);
+  assert.match(honest, /另外三只猫是照引擎里已有的猫摆进列表的，只为列表完整，不表示它们的 Agent 在这里跑过/);
 });
 
 // ---------------------------------------------------------------- rules
@@ -569,8 +570,9 @@ test('item 46: the guide\'s pictures and their words show the screens without th
   const alts = [...html.matchAll(/\salt="([^"]*)"/g)].map(m => m[1]).join('\n');
   assert.doesNotMatch(alts, /群里每一只|一句说明|注明最多选|职责，/);
   assert.match(html, /alt="在群里输入 @ 弹出的列表：宪宪、砚砚、烁烁，最后是「全体」。"/);
-  // 通用 holds the palettes since item 48 (retaken in item 66); still nothing written under 桌面通知.
-  assert.match(html, /alt="设置的「通用」页：主题「跟随系统」，下面是十一套配色，再下面是「桌面通知」的开关。"/);
+  // 通用 holds the palettes since item 48 (retaken in item 66) and your face since item 70 (retaken in item 75); still
+  // nothing written under 桌面通知.
+  assert.match(html, /alt="设置的「通用」页：最上面是你的头像和「上传头像」，下面是主题「跟随系统」和十一套配色，再下面是「桌面通知」的开关。"/);
   assert.match(html, /隔开一段是群聊，「产品评审」有 3 条未读。/);
 });
 
@@ -689,7 +691,8 @@ test('item 66: 应用 is the sidebar\'s dialog: 微信 read by name until switch
 
 test('item 66: the detail panel opens beside the chat from the name or a cat\'s face, × closes it, its face edits it; 定时 changes a repeating message, 记忆 has 事项', () => {
   const daily = sectionOf('a-daily');
-  assert.match(proseOf(daily), /点顶栏的名字或对话里猫的头像，资料就在聊天旁边打开，两边都能接着用；右上角 × 关上，点它的头像改资料。资料、文件、记忆、定时；用哪个 Agent、哪个模型，收在「高级」里，平时用不到。/);
+  // (Item 75 adds 历史对话's 重命名 and 删除 in the middle; see its own test.)
+  assert.match(proseOf(daily), /点顶栏的名字或对话里猫的头像，资料就在聊天旁边打开，两边都能接着用；右上角 × 关上，点它的头像改资料。资料、文件、记忆、定时；历史对话可以重命名、删除；用哪个 Agent、哪个模型，收在「高级」里，平时用不到。/);
   assert.doesNotMatch(html, /抽屉|铅笔/, 'the panel is no drawer over the chat, and its top right is no pencil any more');
   // 定时: the button is the product's 改消息, for repeating ones.
   assert.match(read('client/public/schedules.js'), /button\("secondary sched-edit-btn", "改消息"/);
@@ -735,4 +738,82 @@ test('item 66: the capture script takes the new pictures without leaving its mar
   // The panel is framed as it stands beside the chat now, and hovers only where the picture is of the hover.
   assert.match(shots, /The detail panel from its top to the end of what it shows/);
   assert.equal((shots.match(/\{ keep: true \}/g) || []).length, 2, 'the emoji row over 鲸鲸\'s words, and the pencil on 宪宪\'s face');
+});
+
+// ---------------------------------------------------------------- item 75: rounds 29–38
+// Item 75: a small catch-up, no new section. What the showcase stages changed (f6578566): OpenCode is on its computer, so
+// 小狸花 and 金哥 are made like an owner's cats and can be picked in 新建; 砚砚 ends with a question answered in its card.
+// Each thing the page adds is one sentence in a section it already has, in the product's own words.
+test('item 75: four Agents on the showcase\'s computer, OpenCode for 小狸花 and 金哥, three cats placed for the list — as the scene and the adapter have it', () => {
+  // The cats the scene places as engine-made members are the ones the page calls the other three.
+  const engineMade = /const engineMade: Record<[^=]*> = \{([\s\S]*?)\} \};/.exec(scene)?.[1] ?? '';
+  const placed = [...engineMade.matchAll(/(?:^|[\s,{])'?([\w-]+)'?: \{ id:/g)].map(m => catTemplates.find(template => template[0] === m[1])?.[5]);
+  assert.deepEqual(placed, ['烁烁', '鲸鲸', '斑斑']);
+  assert.match(read('scripts/preview-fixture.ts'), /native\.availableClients = \[\{ client: 'opencode', label: 'OpenCode', cli: 'opencode', installed: true, authenticated: true \}\];/);
+  const agents = read('server/native/agents.ts');
+  for (const face of ['dragon-li', 'golden-chinchilla']) assert.match(agents, new RegExp(`'${face}': \\{ client: 'opencode', runtimes: \\['opencode'\\], label: 'OpenCode' \\}`), face);
+  assert.match(agents, /\{ codex: 'openai', claude: 'anthropic', kimi: 'kimi', opencode: 'opencode' \}/, 'the four the app connects');
+  // The 新建 picture: 小狸花 picked (its card on OpenCode), and only 烁烁, 鲸鲸 and 斑斑 set apart.
+  const alt = altOf('new-cat');
+  assert.ok(alt.includes('宪宪、砚砚、墨墨、小狸花、金哥各坐在一个小垫子上'), alt);
+  assert.ok(alt.includes('脚下一圈虚线的是烁烁、鲸鲸和斑斑'), alt);
+  assert.ok(alt.includes('右边是选中的小狸花的卡片：狸花猫坐在它自己颜色的垫子上，用 OpenCode'), alt);
+  assert.match(read('scripts/showcase-shots.mjs'), /\.qc-face\[data-face="dragon-li"\]'\)\.click\(\)/);
+});
+
+test('item 75: 砚砚\'s question is answered in its card — said once in its section, tried there, pictured beside the review; the capture script never answers it', () => {
+  const part = sectionOf('a-cards'), prose = proseOf(part);
+  // The card's words are the adapter's own (F306 drawn by item 59), and the question and its options are what the scene stages.
+  const approvals = read('server/native/approvals.ts');
+  assert.match(approvals, /title: `\$\{who\}有件事要问你`/);
+  assert.match(approvals, /approve: \{ label: '提交回答' \}, reject: \{ label: '拒绝' \}/);
+  assert.match(read('client/public/chat-cards.js'), /own\.placeholder = q\.options \? "其他…"/);
+  assert.match(scene, /const title = '测试在哪个环境跑？';/);
+  assert.match(scene, /options: \[\{ label: '测试', description: '本地的测试数据，几十秒跑完' \}, \{ label: '预发', description: '接近线上的配置，要几分钟' \}\]/);
+  assert.match(scene, /`在\$\{picked\}环境跑完了：38 项全部通过，可以合并。`/, 'once answered, the waiting turn goes on');
+  assert.match(prose, /做到一半要问你的，也是一张卡片：点一个选项或自己写一句，按「提交回答」，它就接着做。/);
+  assert.equal((html.match(/做到一半要问你/g) || []).length, 1, 'said once');
+  assert.match(part, /<p class="t-try"><span class="t-try-k">怎么试<\/span>最后那张卡片在问测试在哪个环境跑：点「预发」，再按「提交回答」，看它接着跑完<\/p>/);
+  // The try is in the chat, so opening it comes first (as for 烁烁, 鲸鲸, 小狸花); the demo stays beside it.
+  assert.match(part, /<div class="t-actions" hidden><a class="t-btn t-btn-primary" data-chat="砚砚">打开这个对话<\/a><button type="button" class="t-btn" data-play="砚砚">看它现场演示<\/button><\/div>/);
+  // The picture: the review as before, and the question card laid over its lower right, at its own corners (16px).
+  assert.match(part, /<figure class="t-fig t-pair t-pair-wide">\s*<picture class="t-main"><source srcset="shots\/cards-dark\.png"/);
+  assert.match(part, /<picture class="t-inset t-float" style="--t-r: 16px"><source srcset="shots\/cards-ask-dark\.png"/);
+  const ask = altOf('cards-ask');
+  for (const said of ['「砚砚有件事要问你」', '「测试」（本地的测试数据，几十秒跑完）', '「预发」（接近线上的配置，要几分钟）', '「其他…」可以自己写', '按钮是「拒绝」和「提交回答」']) assert.ok(ask.includes(said), said);
+  // Taken as staged and left waiting for whoever opens the chat next: nothing in it is clicked.
+  const shots = read('scripts/showcase-shots.mjs');
+  assert.match(shots, /await shoot\('cards-ask', page => around\(page, \['#thread \.ck-approval \.approval\.ck-ask'\], 0\)\);/);
+  assert.doesNotMatch(shots, /提交回答|\.ask-opt|ck-other/);
+});
+
+test('item 75: 斑斑\'s voice note plays in the chat; its interactive preview is the one item not drawn yet, and the page says so', () => {
+  const prose = proseOf(sectionOf('a-honest'));
+  assert.match(scene, /\{ id: 'voice', kind: 'audio', v: 1, url: '\/uploads\/preview\/voice-note\.mp3', title: '语音讲解' \}/);
+  assert.match(scene, /\{ id: 'preview-widget', kind: 'html_widget', v: 1, title: '交互预览'/);
+  assert.match(read('server/native/blocks.ts'), /\} else hidden\+\+; \/\/ html_widget and unknown kinds remain counted in blocks_hidden/);
+  assert.match(prose, /它发来的语音在对话里直接播放；交互预览这类暂时画不出来的内容，会写「还有 1 项内容暂时无法显示」，不会悄悄丢掉。/);
+  const alt = altOf('honest');
+  assert.ok(alt.includes('「语音讲解」的播放条'), alt);
+  assert.ok(alt.includes('再下面写着「还有 1 项内容暂时无法显示」'), alt);
+});
+
+test('item 75: like the chat apps you use — 历史对话 renamed and deleted, your own face and the deleted groups on 通用, in the product\'s words', () => {
+  const daily = proseOf(sectionOf('a-daily'));
+  // 历史对话 in a cat's 资料 (item 63): its two icons.
+  const workspace = read('client/public/workspace.js');
+  assert.ok(workspace.includes('"重命名「"') && workspace.includes('submit: "删除"'));
+  assert.match(daily, /历史对话可以重命名、删除；/);
+  // Your face (item 70) and 已删除的群聊 with 找回 (item 72) are both on 设置 → 通用, the page the 通知 picture shows.
+  const avatar = read('client/public/owner-avatar.js'), restore = read('client/public/group-restore.js');
+  assert.match(avatar, /upload: "上传头像"/);
+  assert.match(restore, /title: "已删除的群聊", restore: "找回"/);
+  for (const source of [avatar, restore]) assert.match(source, /document\.querySelector\('\[data-spane="general"\]'\)/);
+  assert.match(sectionOf('a-daily'), /<p>同一页还能换上你自己的头像，删掉的群聊也在这里找回。<\/p>/);
+  // The list as staged now: 砚砚's question waits too.
+  assert.ok(altOf('list').includes('小狸花和砚砚也在等你确认'));
+  // The capture script keeps the set under its size: yesterday's identical reminder and 设置's menu are left out.
+  const shots = read('scripts/showcase-shots.mjs');
+  assert.match(shots, /around\(page, \['#thread \.ck-reminder ~ \.ck-reminder', '@last:1'\]/);
+  assert.match(shots, /Math\.ceil\(document\.querySelector\('#setpage \.setnav'\)\.getBoundingClientRect\(\)\.right\)/);
 });
