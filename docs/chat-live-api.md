@@ -1,10 +1,10 @@
 # 回复的实时呈现：接口约定
 
-更新日期：2026-11-11。范围：单聊与群聊里「猫正在回复」的呈现。只做展示投影，不改引擎。
+更新日期：2026-11-30（初版写于 2026-11-11，已涵盖 2026-11-13 与「这台电脑」跟进，并随 `fe632f8f` 复核）。范围：单聊与群聊里「猫正在回复」的呈现。只做展示投影，不改引擎。
 
 ## 依据
 
-固定上游 `42017e0` 在会话房间 `thread:<id>` 上逐条广播一轮执行的 `agent_message`：开始标记、思考、工具调用、正文增量、结束。Bot 的 `NativeClient` 一直把这些事件原样转给浏览器（`GET /xbot-api/runtime/threads/:id/events` 的 `native` 事件），此前前端只把它们当作「重新读取会话」的信号，所以回复按原生草稿的落盘节奏（约 2 秒）整段出现。
+固定上游 `fe632f8f`（初版实测于 2026-11-11 的 `42017e0`，2026-11-26 升至 `fe632f8f` 后沿用同一事件契约）在会话房间 `thread:<id>` 上逐条广播一轮执行的 `agent_message`：开始标记、思考、工具调用、正文增量、结束。Bot 的 `NativeClient` 一直把这些事件原样转给浏览器（`GET /xbot-api/runtime/threads/:id/events` 的 `native` 事件），此前前端只把它们当作「重新读取会话」的信号，所以回复按原生草稿的落盘节奏（约 2 秒）整段出现。
 
 2026-11-11 在隔离运行时（`.runtime/dev/`，独立构建、数据与端口）用 Claude Code 实测两轮：一条 131 字的回复分 64 个 `text` 事件到达；带工具的一轮依次是 `invocation_created`、`thinking`、`tool_use Write`、`tool_use Read`、36 个 `text`、`done`。每个 `text` 事件的 `extra.outputLayout.contentRevision.length` 都等于到这一片为止的累计长度（UTF-16 单位），两轮全部核对一致。
 

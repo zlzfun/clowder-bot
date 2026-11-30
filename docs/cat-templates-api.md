@@ -51,7 +51,7 @@ interface Breed {id:string;name:string}
 - 原生保存成员与创建回执，模板库在 Bot 展示层保存创建预约并复用原生 `POST /api/cats` 的 `memberCreationReceipt`。超时后重试返回同一成员；同一键配不同请求返回 409。来源模板在首次预约前已改变时返回 409；预约成功后即使来源模板被修改或删除，原请求仍可安全重试。
 - `catConfig` 是所选模板的独立副本，展开微调后发送修改后的值。`sourceTemplate` 只是来源/修订检查，模板不随猫猫一起改变。
 - 完全从零不传 sourceTemplate，配置项直接展开；有模板时默认收起。创建按钮禁用只基于必填/明确无法使用，不把未知模型自行判定成不存在。
-- 左上「＋」创建成功后关闭弹层并进入单聊。创建接口返回的是成员回执；打开空单聊会另外请求这只猫发送问候，回复或执行错误以原生消息记录为准。
+- 2026-11-11 起，日常新建猫猫在圆形「新建」弹窗（`quick-create`）走 `simple` 形态，仅组合未打补丁的 `POST /api/cats`；带 `catConfig` 与来源模板的完整模板创建及「从零开始」入口收在「更多设置」后面（此前依赖的历史补丁 `P005` 已于 2026-11-30 第 30 轮退出，现统一经 `cat-templates.json` 与 `BotBridge.createTemplateCat` 组合未打补丁 `POST /api/cats`）。创建成功后关闭弹层并进入单聊。创建接口返回的是成员回执；打开空单聊会另外请求这只猫发送问候，回复或执行错误以原生消息记录为准。
 - 原 `templateId` 是头像/角色兼容字段，不能用它传新模板 ID。
 
 - 全部受支持的本机 Agent（`claude`、`codex`、`kimi`、`opencode`）统一在 `BotBridge` 中组合未打补丁的 `GET /api/cat-templates`、Agent 探测、模型能力查询（`POST /api/cats/runtime-models`；`opencode` 按已安装探测返回 `{status:'configured', models:[], effortOptions:[], defaultModelSource:'tool_config', message:'configured_only'}`，显式 `effort` 返回 422）与未打补丁 `POST /api/cats`（带 `onboarding:clowder-bot-template:cat:<idempotencyKey>` 幂等键）：仅当原生目录中已存在该 `breedId` 时才传入 `breedId`，否则省略 `breedId` 并传入 `color`，由原生按新成员建猫。
@@ -60,6 +60,12 @@ interface Breed {id:string;name:string}
 
 `GET /xbot-api/bots/:name` 增加 `cat_config:CatConfig|null` 与 `source_template:{id,revision,name}|null`；配置来自原生 cat，不从后来被修改的模板读。
 原“人设卡”选择不能继续承诺实时绑定模板；编辑资料里保留直接职责编辑，新增模板只影响新建；去掉旧“应用人设卡”控件。资料 JSON 导入导出更名为“导入资料/导出资料”以免与模板混淆，行为保留。
+
+旧人设卡后台兼容接口（`server/xbot/settings.ts`）仍暂为旧调用方保留，正式前端不再调用：
+- `GET /xbot-api/persona-cards`：只读列出当前模板并投影为 `{ id, name, preview, search, default: false, readonly: true }`。
+- `GET /xbot-api/persona-cards/:id`：只读返回模板职责/性格/擅长拼接文本（`readonly: true`）。
+- `PUT /xbot-api/bots/:name/persona-card`：将指定模板的职责/性格/擅长一次性复制到已有猫猫（调用原生 `PATCH /api/cats/:id` 并带 `expectedRevision`）。
+- 其余对 `/xbot-api/persona-cards` 与 `/xbot-api/persona-cards/*` 的写方法一律返回 `501`（`模板保持原样；请在猫猫的职责里改它的角色。`）；`GET /xbot-api/bots/:name` 返回的 `persona_card` 字段固定为 `null`。
 
 若已有缅因猫等本机 `native_tool` 猫猫因成员上残留的旧显式 `defaultModel` 报 `model_not_found`：
 - 单聊与群聊的 `ended` 会带上原生 `metadata.cliDiagnostics.reasonCode`（`code: 'model_not_found'` 与可读详情），且仅在该成员仍为带非空 `defaultModel` 的受支持 `native_tool` 时附带 `resetAgent: { bot: string }`。

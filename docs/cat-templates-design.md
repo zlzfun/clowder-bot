@@ -11,15 +11,15 @@
 | 猫猫 | 名字、独立配置、原生成员 ID | 不反写模板，不跟随来源模板更新 |
 | 画像 | 职责、性格、擅长方向等原生角色字段 | 创建时复制到原生成员 |
 
-设置内的「模板」替代「人设卡」，「Agents」（原「本地 Agent」）仍在设置内。左侧顶端「＋ → 新建猫猫」先选模板，按默认值填写，自定义配置折叠；「从零开始」排在最后，进入后直接展开配置。模板平铺，无猫种分类标题。来源 ID、修订及实现说明不出现在正常表单中。
+设置内的「模板」替代「人设卡」，「Agents」（原「本地 Agent」）仍在设置内。2026-11-11 起日常新建走圆形「新建」弹窗（`quick-create` 的 `simple` 流程，按模板猫建猫不选 Agent，仅「自定义」可选 Agent）；完整的模板创建入口收在「更多设置」后面，进入后先选模板、按默认值填写、自定义配置折叠，「从零开始」排在最后并直接展开配置（原按 `catConfig` 创建依赖的历史补丁 `P005` 已于 2026-11-30 第 30 轮退出，现统一经 `cat-templates.json` + 未打补丁 `POST /api/cats` 组合实现）。模板平铺，无猫种分类标题。来源 ID、修订及实现说明不出现在正常表单中。
 
 ## 展示层存储与原生所有权
 
-固定上游提交为 `fe632f8febdaaf189b0b3aaa078c6d36032da492`（原外置补丁 `patches/0005-cat-templates.patch` 已退出删除；构建目录为 `.runtime/clowder-ai-fe632f8f-5p`，submodule 保持原样）。
+固定上游提交为 `fe632f8febdaaf189b0b3aaa078c6d36032da492`（原稿 2026-11-03 基线为 `42017e0c` 与当时的 `.runtime/clowder-ai-templates`，2026-11-26 升级至 `fe632f8f`，原外置补丁 `patches/0005-cat-templates.patch` 已于 2026-11-30 退出删除；当前构建目录为 `.runtime/clowder-ai-fe632f8f-5p`，submodule 保持原样）。
 
 Bot 适配层在 `server/native/cat-templates.ts` 实现 `CatTemplateStore`，将模板库与创建预约保存在展示数据目录的 `cat-templates.json`（与 `presentation.json` 同目录），包含用户覆盖、新增模板、删除标记与幂等创建快照。写入通过进程内串行锁和临时文件原子替换（`renameSync`）落盘。已有 `cat-templates.json` 损坏时返回错误，不重建或覆盖数据；用户的覆盖与删除在刷新、重启后仍生效。若 `cat-templates.json` 尚不存在且旧工作区遗留有 `.cat-cafe/bot-cat-templates.json`，首次读取时非破坏性地导入其中有效的 `entries` 与 `creations`（不删除旧文件）。
 
-模板种子来自未打补丁原生 `GET /api/cat-templates`（角色模板 `roleTemplates`）与 `server/native/agents.ts` 的 `faceTools` 映射；当前 8 份默认模板（含 `opencode` 对应的狸花猫、金渐层与无本地 runtime 的小鲸鱼）在未编辑状态下统一呈现为显式猫种、`model: inherit`、`effort: inherit`。种子 ID 为 `seed:<breed>`；自定义 ID 为 `custom:<uuid>`。未覆盖种子的修订由内容散列产生，用户修改后递增，更新和删除均要求 `expectedRevision`。
+模板种子来自未打补丁原生 `GET /api/cat-templates`（角色模板 `roleTemplates`）与 `server/native/agents.ts` 的 `faceTools` 映射；当前 8 份默认模板（含 `opencode` 对应的狸花猫、金渐层，以及在 `cat-template.json` 中仅列于 `roleTemplates`、无 `breeds` 条目对应且 Bot 暂未适配 DSH / ACP 接入的小鲸鱼——`xbot-api.md` 所称「DSH 运行时的猫」即指这一配对，`runtimeId: null`）在未编辑状态下统一呈现为显式猫种、`model: inherit`、`effort: inherit`。种子 ID 为 `seed:<breed>`；自定义 ID 为 `custom:<uuid>`。未覆盖种子的修订由内容散列产生，用户修改后递增，更新和删除均要求 `expectedRevision`。
 
 Bot 的 `ProductStore`（`presentation.json`）继续只保存头像等展示元数据与来源模板的 ID、修订、名称，不建立第二份执行配置、模型目录或凭据库。已有 Redis、SQLite、账号、会话与成员不迁移、不删除。旧头像 ID 和来源模板 ID 分离；`moonshot → turkish-van` 仅用于头像显示。
 
@@ -29,7 +29,7 @@ Bot 的 `ProductStore`（`presentation.json`）继续只保存头像等展示元
 
 Bot 读取未编辑的内置模板时，以来源猫种和原有画像作为创建默认值，模型和 effort 一律继承本机 Agent。固定上游支持 `configurationSource: 'native_tool'`、空 `defaultModel` 和无成员级 effort 覆盖。用户在创建时可以另选值；已有成员和已保存的模板继续使用各自的配置。
 
-P005 的读取协议在用户编辑内置模板后仍返回 `source.kind: 'native-seed'`。适配层用该版本的内容摘要修订识别未编辑种子，保留原生修订用于并发检查与创建重试。两个读取接口均不写回模板。升级时用 `npm run test:cat-templates-native` 对照实际种子和保存后的修订；上游若提供明确的「未编辑种子」字段，应改读该字段。
+原 P005 的读取协议在用户编辑内置模板后仍返回 `source.kind: 'native-seed'`；2026-11-30 第 30 轮退出 P005 后，`CatTemplateStore` 沿用同一约定，用内容摘要修订识别未编辑种子，保留修订号用于并发检查与创建重试。两个读取接口均不写回模板。升级时用 `npm run test:cat-templates-native` 对照实际种子和保存后的修订；上游若提供明确的「未编辑种子」字段，应改读该字段。
 
 模型选项来自原生 `runtime-models`，不另建 provider 目录。模型级 `efforts` 优先，其次使用匹配查询模型的 `effortOptions`；缺失表示未知，空数组表示明确不支持。未知值保留，明确不兼容时要求修正；不擅自把 `max` 降为 `high`。切换 Agent 时重置模型和 effort 覆盖，画像与手动猫种保留。
 
