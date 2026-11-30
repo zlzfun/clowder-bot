@@ -126,7 +126,7 @@ test('the header says what the cat is doing in a messenger\'s few words, from th
   // Groups: who is writing.
   assert.equal(say(one('thinking'), true), '团子在想…');
   assert.equal(say({ replies: [{ catId: 'a', phase: 'text' }, { catId: 'b', phase: 'step', tool: 'Read' }] }, true), '团子、栗子正在输入…');
-  assert.equal(say({ replies: [{ catId: 'a', phase: 'text' }, { catId: 'b', phase: 'text' }, { catId: 'c', phase: 'text' }] }, true), '3 只猫猫正在输入…');
+  assert.equal(say({ replies: [{ catId: 'a', phase: 'text' }, { catId: 'b', phase: 'text' }, { catId: 'c', phase: 'text' }] }, true), '团子、栗子等 3 只正在输入…');
   // A reply nobody named (no cat) says nothing; nor does one whose stream was lost since (unsure).
   assert.equal(say({ replies: [{ catId: '', phase: 'text' }] }), '');
   assert.equal(say({ replies: [{ catId: 'a', phase: 'step', tool: 'Read', unsure: true }] }), '', 'no claim after the stream was lost');
@@ -139,6 +139,41 @@ test('the header says what the cat is doing in a messenger\'s few words, from th
   assert.equal(spoken({ waiting: [{ queued: true }] }), '排队中');
   assert.equal(spoken({ waiting: [{ queued: false }] }), '');
   assert.equal(spoken({ replies: [{ catId: 'a', phase: 'text', unsure: true }] }), '');
+});
+
+// Item 74 (T-07): several cats writing at once in a group.
+test('item 74: a group with several cats writing names up to two and says how many more, with what they all do when it is the same, else 正在输入…', () => {
+  const R = rules(), L = liveRules();
+  const names: Record<string, string> = { a: '宪宪', b: '砚砚', c: '烁烁', d: '团子' };
+  const say = (replies: Any[], name: (id: string) => string = (id) => names[id] || '') => R.headerLine({ stopping: false, replies }, name, true, L.verb);
+  const r = (catId: string, phase: string, tool = '', more: Any = {}) => ({ catId, phase, tool, ...more });
+  // The same thing for all of them: said once, after the names.
+  assert.equal(say([r('a', 'thinking'), r('b', 'thinking')]), '宪宪、砚砚在想…');
+  assert.equal(say([r('a', 'step', 'Read'), r('b', 'step', 'WebSearch')]), '宪宪、砚砚在查资料…', 'two lookups read the same in short');
+  assert.equal(say([r('a', 'step', 'x', { area: 'computer' }), r('b', 'step', 'y', { area: 'computer' })]), '宪宪、砚砚在用电脑…');
+  assert.equal(say([r('a', 'start'), r('b', 'text')]), '宪宪、砚砚正在输入…', 'started and writing both read 正在输入…');
+  // Different things: 正在输入….
+  assert.equal(say([r('a', 'thinking'), r('b', 'step', 'Bash')]), '宪宪、砚砚正在输入…');
+  // Three or more: two names, then how many.
+  assert.equal(say([r('a', 'text'), r('b', 'text'), r('c', 'text')]), '宪宪、砚砚等 3 只正在输入…');
+  assert.equal(say([r('a', 'thinking'), r('b', 'thinking'), r('c', 'thinking'), r('d', 'thinking')]), '宪宪、砚砚等 4 只在想…');
+  assert.equal(say([r('a', 'thinking'), r('b', 'text'), r('c', 'thinking')]), '宪宪、砚砚等 3 只正在输入…');
+  // Each cat counts once, by what its latest reply does; the order is who started first.
+  assert.equal(say([r('c', 'text'), r('a', 'thinking'), r('c', 'thinking')]), '烁烁、宪宪在想…');
+  assert.equal(say([r('a', 'thinking'), r('a', 'text'), r('b', 'thinking')]), '宪宪、砚砚正在输入…');
+  // A cat with no name here (taken out of the list): never a blank in the line, and still counted.
+  const some = (id: string) => (id === 'b' ? '' : names[id] || '');
+  assert.equal(say([r('a', 'thinking'), r('b', 'thinking')], some), '宪宪等 2 只在想…');
+  assert.equal(say([r('b', 'text'), r('a', 'text'), r('c', 'text')], some), '宪宪、烁烁等 3 只正在输入…');
+  assert.equal(say([r('a', 'thinking'), r('b', 'thinking')], () => ''), '正在输入…', 'no name at all: only that someone is writing');
+  assert.equal(say([r('a', 'thinking'), r('b', 'text'), r('c', 'text')], () => ''), '正在输入…');
+  // Unsure replies are left out before counting; stopping still wins.
+  assert.equal(say([r('a', 'thinking'), r('b', 'text', '', { unsure: true }), r('c', 'thinking')]), '宪宪、烁烁在想…');
+  assert.equal(R.headerLine({ stopping: true, replies: [r('a', 'text'), r('b', 'text'), r('c', 'text')] }, (id: string) => names[id] || '', true, L.verb), '正在停止…');
+  // What the polite region says in a group is the same line.
+  assert.equal(R.spokenLine({ replies: [r('a', 'thinking'), r('b', 'thinking'), r('c', 'thinking')], waiting: [] }, (id: string) => names[id] || '', true, L.verb), '宪宪、砚砚等 3 只在想…');
+  // A single chat is unchanged: what the latest reply does, no names.
+  assert.equal(R.headerLine({ stopping: false, replies: [r('a', 'thinking'), r('b', 'text')] }, (id: string) => names[id] || '', false, L.verb), '正在输入…');
 });
 
 test('a sidebar row: live words for the open chat; typing dots elsewhere only while that chat\'s own activity was read running and the poll did not fail; never over what needs the owner', () => {
@@ -255,12 +290,14 @@ for (const p of JSON.parse(read('client/public/theme-lab/palettes.json'))) {
   if (!p.current) for (const mode of ['light', 'dark']) TOKENS[p.id + '/' + mode] = { '--x-card': p[mode].tokens['--x-card'], '--x-bot-bubble': p[mode].tokens['--x-bot-bubble'], '--dur-pop-close': '120ms' };
 }
 const tokensOf = (n: Any) => TOKENS[(n.getAttribute('data-colors') ? n.getAttribute('data-colors') + '/' : '') + (n.getAttribute('data-theme') || 'light')] || {};
-type Opts = { reduce?: boolean; dark?: boolean; group?: boolean; theme?: boolean; observer?: boolean };
+// head: the document has a <head> (the colours' sheet goes there, and its styles are watched, item 74).
+type Opts = { reduce?: boolean; dark?: boolean; group?: boolean; theme?: boolean; observer?: boolean; head?: boolean };
 function page(opts: Opts = {}) {
   const doc = new Doc();
   (doc as Any).documentElement = doc.root;
   doc.root.setAttribute('data-theme', opts.dark ? 'dark' : 'light');
   const h = (tag: string, cls = '', id = '') => { const e = doc.createElement(tag); if (cls) e.className = cls; if (id) e.id = id; return e; };
+  if (opts.head) { const head = h('head'); doc.root.insertBefore(head, doc.body); (doc as Any).head = head; }
   const bar = h('div', 'top-inner');
   const chip = h('button', 'top-title', 'head-chip'), title = h('span', 'title', 'title'), subtitle = h('span', 'subtitle', 'subtitle');
   subtitle.hidden = true;
@@ -291,10 +328,11 @@ function page(opts: Opts = {}) {
     now = end;
   };
   const frame = () => { const list = frames; frames = []; list.forEach(fn => fn()); };
-  // MutationObserver: the test says when an attribute changed (fire).
-  const observers: Array<{ target: Any; cb: (r: Any[]) => void }> = [];
-  class FakeObserver { constructor(private cb: (r: Any[]) => void) {} observe(target: Any) { observers.push({ target, cb: this.cb }); } }
+  // MutationObserver: the test says when an attribute changed (fire), or hands over the records themselves (mutate).
+  const observers: Array<{ target: Any; cb: (r: Any[]) => void; options?: Any }> = [];
+  class FakeObserver { constructor(private cb: (r: Any[]) => void) {} observe(target: Any, options?: Any) { observers.push({ target, cb: this.cb, options }); } }
   const fire = (target: Any, oldValue: string | null) => { for (const o of observers) if (o.target === target) o.cb([{ oldValue }]); };
+  const mutate = (target: Any, records: Any[]) => { for (const o of observers) if (o.target === target) o.cb(records); };
   // ResizeObserver (opts.observer): the test says when an element's size changed (resized).
   const sized: Array<{ target: Any; cb: () => void }> = [];
   class FakeSize { constructor(private cb: () => void) {} observe(target: Any) { sized.push({ target, cb: this.cb }); } }
@@ -366,7 +404,7 @@ function page(opts: Opts = {}) {
   };
   // The polite region chat-presence.js says things in.
   const region = () => doc.body.children.find((n: El) => n.getAttribute('role') === 'status' && n.getAttribute('aria-live') === 'polite') || null;
-  return { doc, h, bar, chip, more, thread, roster, pal, scrim, live, presence, state, draw, onScreen, userRow, catRow, settle, ev, sideRow, advance, frame, key, fire, resized, window, region, clock: () => now };
+  return { doc, h, bar, chip, more, thread, roster, pal, scrim, live, presence, state, names, draw, onScreen, userRow, catRow, settle, ev, sideRow, advance, frame, key, fire, mutate, observers, resized, window, region, clock: () => now };
 }
 const sub = (p: Any) => p.chip.find('pz-sub')[0];
 const own = (m: Any) => ({ role: 'user', id: m, native_message_id: m });
@@ -516,6 +554,58 @@ test('a group\'s header says who is writing', async () => {
   p.live.event({ kind: 'start', messageId: 'm2', catId: 'b' });
   await p.settle();
   assert.equal(text(sub(p)), '团子、栗子正在输入…');
+});
+
+// Item 74 (T-07): the cat is deleted (taken out of the list) while it writes.
+test('item 74: a cat taken out of the list while it writes keeps its name in the header and in what the polite region says, from the name its live reply carries (chat-live.js presence().replies[].catName)', async () => {
+  const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
+  const gone = (p: Any, id: string) => { delete p.names[id]; p.state.bots = p.state.bots.filter((b: Any) => b.native_id !== id); };
+  // A group: the header says who.
+  const p = page({ group: true });
+  p.draw([], []);
+  p.ev('start');
+  p.ev('thinking');
+  await p.settle();
+  assert.equal(text(sub(p)), '团子在想…');
+  gone(p, 'a');
+  assert.equal(p.names.a, undefined, 'the list no longer has it');
+  p.ev('step', { tool: 'Read', target: '说明.md' });
+  await p.settle();
+  assert.equal(text(sub(p)), '团子在查资料…', 'still named, not a blank before the words');
+  assert.equal(text(p.region()), '团子在查资料…');
+  p.live.event({ kind: 'start', messageId: 'm2', catId: 'b' });
+  await p.settle();
+  assert.equal(text(sub(p)), '团子、栗子正在输入…');
+  assert.deepEqual(plain(p.live.presence().replies.map((r: Any) => [r.catId, r.catName])), [['a', '团子'], ['b', '栗子']]);
+  // A cat the list never had: the name a live event carries, if it does; none at all: counted, never a blank.
+  p.live.event({ kind: 'start', messageId: 'm3', catId: 'x', catName: '小黑' });
+  await p.settle();
+  assert.equal(text(sub(p)), '团子、栗子等 3 只正在输入…');
+  const q = page({ group: true });
+  q.draw([], []);
+  q.live.event({ kind: 'thinking', messageId: 'm1', catId: 'x', catName: '小黑' });
+  q.live.event({ kind: 'thinking', messageId: 'm2', catId: 'z' });
+  await q.settle();
+  assert.equal(text(sub(q)), '小黑等 2 只在想…');
+  q.live.event({ kind: 'done', messageId: 'm1', catId: 'x' });
+  await q.settle();
+  assert.equal(text(sub(q)), '在想…', 'a cat with no name anywhere: what it does, no blank name');
+  // A single chat: the header says what it does (no name), the polite region says who, after it was taken out too.
+  const s = page();
+  s.draw([], []);
+  s.ev('start');
+  await s.settle();
+  assert.equal(text(s.region()), '团子正在输入…');
+  gone(s, 'a');
+  s.ev('thinking');
+  await s.settle();
+  assert.equal(text(sub(s)), '在想…');
+  assert.equal(text(s.region()), '团子在想…');
+  // Back in the list (or renamed): the list's name is the one said.
+  s.names.a = '团团';
+  s.ev('step', { tool: 'Bash' });
+  await s.settle();
+  assert.equal(text(s.region()), '团团在运行命令…');
 });
 
 test('the header line runs only as far as the header\'s free width: up to the ⋯ button, not under it or off a narrow screen', async () => {
@@ -739,6 +829,86 @@ test('item 48: the colours follow a 配色 chosen at runtime too: the new palett
   p.doc.root.setAttribute('data-theme', 'dark');
   p.fire(p.doc.root, null);
   assert.match(text(sheet), /\.who > span:first-child \{ color: #9b7ebd; \}/);
+});
+
+// Item 74 (T-32): the colour lab's 在应用里试 adds a style element to the app's
+// <head> (theme-lab/lab.js); neither data-theme nor data-colors changes.
+test('item 74: colours put on the page without data-theme or data-colors are judged again: on refresh(), and when a style or stylesheet link in <head> is added, changed or removed; never for the colours\' own sheet or anything else there', () => {
+  const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
+  const p = page({ theme: true, head: true });
+  const head = (p.doc as Any).head;
+  // 宪宪's lilac: no paw colour on 拿铁's reply bubble, the cat's own on 燕麦's (as in item 48).
+  p.state.bots = [{ name: '团子', native_id: 'a', accent: PAIRS.ragdoll }];
+  p.presence.rows(p.roster);
+  const sheet = p.doc.getElementById('pz-accents')!;
+  assert.equal(sheet.parentNode, head, 'the colours\' sheet is in <head>');
+  assert.doesNotMatch(text(sheet), /--pz-paw/, '拿铁');
+  // <head> is watched for its styles: its children, the whole subtree, the text.
+  const watching = p.observers.filter(o => o.target === head);
+  assert.equal(watching.length, 1);
+  assert.deepEqual(plain(watching[0]!.options), { childList: true, subtree: true, characterData: true });
+  // What the computed style gives from now on: 燕麦's tokens through a style element (tokens), else what the attributes say.
+  let tokens: Record<string, string> | null = null, reads = 0;
+  const computed = p.window.getComputedStyle;
+  p.window.getComputedStyle = (n: Any) => { reads++; return tokens ? { getPropertyValue: (k: string) => tokens![k] || '' } : computed(n); };
+  const OAT = TOKENS['oat/light']!;
+  tokens = OAT;
+  p.presence.rows(p.roster);
+  assert.doesNotMatch(text(sheet), /--pz-paw/, 'nothing said the tokens changed: the surfaces read for 拿铁 are kept');
+  assert.equal(reads, 0, 'and not read again on every call');
+  // refresh(): the surfaces are read again, the rules re-decided.
+  p.presence.refresh();
+  assert.match(text(sheet), /--pz-paw: #9b7ebd/, 'refresh(): judged on 燕麦');
+  tokens = null;
+  p.presence.refresh();
+  assert.doesNotMatch(text(sheet), /--pz-paw/, 'refresh(): judged on 拿铁 again');
+  // A style element added to <head>, its text changed (its text node, or its children replaced), then removed.
+  const style = p.h('style', '', 'theme-lab-try');
+  const css1 = p.doc.createTextNode('html:root:root{--x-card:…}');
+  style.append(css1);
+  head.append(style);
+  tokens = OAT;
+  p.mutate(head, [{ type: 'childList', target: head, addedNodes: [style], removedNodes: [] }]);
+  assert.match(text(sheet), /--pz-paw: #9b7ebd/, 'a style added');
+  tokens = null;
+  p.mutate(head, [{ type: 'characterData', target: css1, addedNodes: [], removedNodes: [] }]);
+  assert.doesNotMatch(text(sheet), /--pz-paw/, 'its text changed');
+  tokens = OAT;
+  const css2 = p.doc.createTextNode('html:root:root{--x-card:…}');
+  style.replaceChildren(css2);
+  p.mutate(head, [{ type: 'childList', target: style, addedNodes: [css2], removedNodes: [css1] }]);
+  assert.match(text(sheet), /--pz-paw: #9b7ebd/, 'its text replaced (textContent)');
+  tokens = null;
+  style.remove();
+  p.mutate(head, [{ type: 'childList', target: head, addedNodes: [], removedNodes: [style] }]);
+  assert.doesNotMatch(text(sheet), /--pz-paw/, 'the style removed');
+  // A stylesheet link added (or removed).
+  tokens = OAT;
+  const link = p.h('link');
+  link.setAttribute('rel', 'stylesheet');
+  head.append(link);
+  p.mutate(head, [{ type: 'childList', target: head, addedNodes: [link], removedNodes: [] }]);
+  assert.match(text(sheet), /--pz-paw: #9b7ebd/, 'a stylesheet link added');
+  // Not styles: the colours' own sheet (added, its text written), the page title, a script; no records at all.
+  tokens = null;
+  reads = 0;
+  const title = p.h('title'), script = p.h('script');
+  head.append(title, script);
+  title.textContent = 'clowder-bot';
+  p.mutate(head, [{ type: 'childList', target: head, addedNodes: [sheet], removedNodes: [] }]);
+  p.mutate(head, [{ type: 'childList', target: sheet, addedNodes: [sheet.kids[0]], removedNodes: [] }]);
+  p.mutate(head, [{ type: 'characterData', target: sheet.kids[0], addedNodes: [], removedNodes: [] }]);
+  p.mutate(head, [{ type: 'childList', target: head, addedNodes: [title, script], removedNodes: [] }]);
+  p.mutate(head, [{ type: 'characterData', target: title.kids[0], addedNodes: [], removedNodes: [] }]);
+  p.mutate(head, []);
+  assert.equal(reads, 0, 'none of these reads the surfaces again');
+  assert.match(text(sheet), /--pz-paw: #9b7ebd/, 'the colours stay as they were');
+  // One record that counts in a batch is enough; the sheet's own rewrite after it starts nothing more.
+  p.mutate(head, [{ type: 'childList', target: head, addedNodes: [title], removedNodes: [] }, { type: 'childList', target: head, addedNodes: [], removedNodes: [link] }]);
+  assert.equal(reads, 1, 'read once for the batch');
+  assert.doesNotMatch(text(sheet), /--pz-paw/);
+  p.mutate(head, [{ type: 'childList', target: sheet, addedNodes: [p.doc.createTextNode('')], removedNodes: [] }]);
+  assert.equal(reads, 1, 'its own sheet\'s new text is not a change of tokens');
 });
 
 test('the day separators are drawn again when the calendar day changes, through the status poll, once', () => {

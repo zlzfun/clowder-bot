@@ -140,17 +140,45 @@ function settings(opts: { attr?: string; storeThrows?: boolean } = {}) {
   pane.append(sec, notify);
   doc.body.append(meta, pane);
   const store = new Map<string, string>();
+  // Every write this page makes to its storage, and the window's listeners (the storage event, item 74).
+  const writes: Array<[string, string]> = [];
+  const listeners = new Map<string, Array<(ev: Any) => void>>();
   const window: Any = {
-    localStorage: { setItem(k: string, v: string) { if (opts.storeThrows) throw new Error('quota'); store.set(k, String(v)); }, getItem: (k: string) => store.get(k) ?? null },
+    localStorage: { setItem(k: string, v: string) { writes.push([k, String(v)]); if (opts.storeThrows) throw new Error('quota'); store.set(k, String(v)); }, getItem: (k: string) => store.get(k) ?? null },
     getComputedStyle: (n: El) => ({ getPropertyValue: (k: string) => (k === '--x-win' ? WIN[n.getAttribute('data-colors') || 'latte'] : '') }),
+    addEventListener: (type: string, fn: (ev: Any) => void) => { listeners.set(type, [...(listeners.get(type) ?? []), fn]); },
   };
+  const dispatch = (type: string, ev: Any) => { for (const fn of listeners.get(type) ?? []) fn(ev); };
   const context = vm.createContext({ window, document: doc });
   vm.runInContext(read('client/public/colors-rules.js'), context);
   vm.runInContext(read('client/public/colors.js'), context);
   const group = doc.querySelector('.cc-grid')!;
   const radios = () => group.children;
   const checked = () => radios().filter(r => r.getAttribute('aria-checked') === 'true').map(r => r.dataset.id);
-  return { doc, window, store, meta, rows, row, group, radios, checked, said: doc.querySelector('.cc-said')! };
+  return { doc, window, store, writes, listeners, dispatch, meta, rows, row, group, radios, checked, said: doc.querySelector('.cc-said')! };
+}
+type Settings = ReturnType<typeof settings>;
+// Another page of the same origin (item 74), as the browser has it: its write lands in the
+// localStorage this page shares at once (a clear() empties it, a removeItem takes the key away)
+// and is none of this page's writes; this page hears of it later, by a storage event. A write to
+// another storage area does not touch this page's localStorage.
+function otherTab(s: Settings) {
+  const write = (key: string | null, newValue: string | null, storageArea: Any = s.window.localStorage) => {
+    if (storageArea !== s.window.localStorage) return;
+    if (key === null) s.store.clear();
+    else if (newValue === null) s.store.delete(key);
+    else s.store.set(key, newValue);
+  };
+  const deliver = (key: string | null, newValue: string | null, storageArea: Any = s.window.localStorage) => s.dispatch('storage', { key, newValue, oldValue: null, storageArea, url: 'http://127.0.0.1:3210/' });
+  const stored = (key: string | null, newValue: string | null, storageArea: Any = s.window.localStorage) => { write(key, newValue, storageArea); deliver(key, newValue, storageArea); };
+  return { write, deliver, stored };
+}
+// What a page shows of a palette: <html>, the browser's bar, the radio and the group's one tab stop.
+function showing(s: Settings, id: string, why: string) {
+  assert.equal(s.doc.root.getAttribute('data-colors'), id === 'latte' ? null : id, why + ': <html>');
+  assert.equal(s.meta.getAttribute('content'), WIN[id], why + ': the browser\'s bar');
+  assert.deepEqual(s.checked(), [id], why + ': the radio');
+  assert.deepEqual(s.radios().map(r => r.tabIndex), palettes.map(p => (p.id === id ? 0 : -1)), why + ': the one tab stop');
 }
 test('设置 → 通用: one 配色 row right under 主题, in its card: eleven radios, each a picture of its palette with its name, and nothing else said', () => {
   const s = settings();
@@ -222,6 +250,105 @@ test('a browser that cannot keep the choice still shows it, and says once, under
   assert.ok(!s.said.hidden);
   assert.equal(text(s.said), '这个浏览器记不住这个选择，重新打开后不会保留。');
   assert.equal(s.said.getAttribute('role'), 'status');
+});
+
+// Item 74 (T-32): the app open in several tabs or windows of one browser.
+test('item 74: a 配色 chosen in another tab or window of this browser shows here at once (<html>, the browser\'s bar, the radios), without writing it back; 拿铁, a cleared storage and anything unknown are 拿铁; other keys and other storage areas are not ours', () => {
+  const s = settings();
+  assert.equal(s.listeners.get('storage')?.length, 1, 'one storage listener');
+  // Another page of the same origin writes the shared localStorage, then this page hears of it.
+  const { stored } = otherTab(s);
+  const shows = (id: string, why: string) => showing(s, id, why);
+  stored('xbot-colors', 'honey');
+  shows('honey', 'chosen elsewhere');
+  stored('xbot-colors', 'coldbrew');
+  shows('coldbrew', 'chosen again elsewhere');
+  // 拿铁, a clear() of the whole storage (key null), a removeItem (no new value) and anything that is no palette: 拿铁, no attribute.
+  for (const [key, value, why] of [['xbot-colors', 'latte', '拿铁'], [null, null, 'clear()'], ['xbot-colors', null, 'removeItem'], ['xbot-colors', 'mocha', 'unknown'], ['xbot-colors', '', 'empty'], ['xbot-colors', '__proto__', 'not a palette'], ['xbot-colors', 'LATTE', 'not its spelling']] as const) {
+    stored('xbot-colors', 'berry');
+    shows('berry', why + ' (before)');
+    stored(key, value);
+    shows('latte', why);
+    assert.equal(s.doc.root.hasAttribute('data-colors'), false, why + ': the attribute is gone');
+  }
+  // Another key (主题 is applyTheme's), or the same key in another storage area (sessionStorage): not ours.
+  stored('xbot-colors', 'matcha');
+  stored('xbot-theme', 'dark');
+  stored('xbot-colors-other', 'honey');
+  stored('xbot-colors', 'honey', { getItem: () => 'honey' });
+  shows('matcha', 'other keys and areas change nothing');
+  assert.deepEqual(s.writes, [], 'nothing was written back: the other page kept it');
+  assert.deepEqual(Object.fromEntries(s.store), { 'xbot-colors': 'matcha', 'xbot-theme': 'dark', 'xbot-colors-other': 'honey' }, 'the storage holds what the other pages wrote, and only that');
+  // The radio group goes on from what is shown: an arrow chooses the next one, and that one is kept here.
+  s.group.key('ArrowRight');
+  assert.equal(s.doc.root.getAttribute('data-colors'), 'seasalt');
+  assert.deepEqual(s.writes, [['xbot-colors', 'seasalt']]);
+  // A sync clears a note this page showed when it could not keep its own choice.
+  const t = settings({ storeThrows: true });
+  t.radios().find(r => r.dataset.id === 'honey')!.click();
+  assert.equal(t.said.hidden, false);
+  otherTab(t).stored('xbot-colors', 'berry');
+  assert.equal(t.doc.root.getAttribute('data-colors'), 'berry');
+  assert.equal(t.said.hidden, true, 'what shows was kept by the other page');
+});
+
+// Codex round 1, P2: a storage event says what was written then, and may arrive after a newer choice.
+test('item 74 (Codex P2): a storage event that arrives late cannot undo a newer choice, made here or in another page; only a storage that cannot be read falls back to the event\'s value', () => {
+  const s = settings();
+  const { write, deliver } = otherTab(s);
+  // Tab A chose 蜂蜜; before this page (tab B) heard of it, tab B chose 莓果, so the storage holds 莓果.
+  write('xbot-colors', 'honey');
+  s.radios().find(r => r.dataset.id === 'berry')!.click();
+  assert.equal(s.store.get('xbot-colors'), 'berry', 'tab B wrote last');
+  deliver('xbot-colors', 'honey');
+  showing(s, 'berry', 'tab A\'s late event (蜂蜜) does not revert tab B');
+  assert.equal(s.store.get('xbot-colors'), 'berry');
+  assert.deepEqual(s.writes, [['xbot-colors', 'berry']], 'only tab B\'s own choice was written');
+  assert.ok(s.said.hidden);
+  // Two other pages chose one after the other and their events arrive in turn: the first one already shows what holds now.
+  write('xbot-colors', 'coldbrew');
+  write('xbot-colors', 'matcha');
+  deliver('xbot-colors', 'coldbrew');
+  showing(s, 'matcha', 'an older event shows the newer value');
+  deliver('xbot-colors', 'matcha');
+  showing(s, 'matcha', 'and its own event changes nothing');
+  // A clear() or removeItem heard after another page chose again: what holds now, not 拿铁.
+  write(null, null);
+  write('xbot-colors', 'seasalt');
+  deliver(null, null);
+  showing(s, 'seasalt', 'a late clear()');
+  write('xbot-colors', null);
+  write('xbot-colors', 'mintchoco');
+  deliver('xbot-colors', null);
+  showing(s, 'mintchoco', 'a late removeItem');
+  // An event with nothing behind it (the storage holds no choice): 拿铁, whatever the event says.
+  write('xbot-colors', null);
+  deliver('xbot-colors', 'honey');
+  showing(s, 'latte', 'the storage holds no choice');
+  assert.deepEqual(s.writes, [['xbot-colors', 'berry']], 'still nothing written back');
+
+  // A storage whose getItem throws: the event's own value, and no error escapes.
+  const t = settings();
+  t.window.localStorage.getItem = () => { throw new Error('denied'); };
+  const ev = (key: string | null, newValue: string | null, storageArea: Any) => t.dispatch('storage', { key, newValue, oldValue: null, storageArea });
+  ev('xbot-colors', 'honey', t.window.localStorage);
+  showing(t, 'honey', 'getItem throws');
+  ev('xbot-colors', null, t.window.localStorage);
+  showing(t, 'latte', 'getItem throws, removeItem');
+  ev('xbot-colors', 'coldbrew', t.window.localStorage);
+  ev(null, null, t.window.localStorage);
+  showing(t, 'latte', 'getItem throws, clear()');
+  ev('xbot-theme', 'dark', t.window.localStorage);
+  showing(t, 'latte', 'getItem throws, another key');
+  assert.deepEqual(t.writes, []);
+  // No storage to read at all (this page's localStorage out of reach, the event's area missing or without getItem): the event's own value.
+  const u = settings();
+  Object.defineProperty(u.window, 'localStorage', { get() { throw new Error('SecurityError'); } });
+  u.dispatch('storage', { key: 'xbot-colors', newValue: 'coldbrew', oldValue: null, storageArea: null });
+  showing(u, 'coldbrew', 'no storage area, no localStorage');
+  u.dispatch('storage', { key: 'xbot-colors', newValue: 'berry', oldValue: null, storageArea: {} });
+  showing(u, 'berry', 'an area without getItem, no localStorage');
+  assert.deepEqual(u.writes, []);
 });
 
 test('the page loads the 配色 pieces where they belong: the generated stylesheet right after cafe-theme.css, the control\'s styles with it, the scripts before app.js', () => {

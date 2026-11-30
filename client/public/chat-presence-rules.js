@@ -125,10 +125,17 @@
     if (!group) return doing(replies[replies.length - 1], verb);
     const cats = [...new Set(replies.map((r) => r.catId))];
     const nameOf = (id) => str(typeof name === "function" ? name(id) : "");
-    if (cats.length === 1) return nameOf(cats[0]) + doing(replies.filter((r) => r.catId === cats[0]).at(-1), verb);
-    const names = cats.map(nameOf);
-    if (cats.length === 2 && names.every(Boolean)) return names.join("、") + "正在输入…";
-    return cats.length + " 只猫猫正在输入…";
+    const latest = (id) => doing(replies.filter((r) => r.catId === id).at(-1), verb);
+    if (cats.length === 1) return nameOf(cats[0]) + latest(cats[0]);
+    // Several cats: what they all do when it is the same (团子、栗子在想…),
+    // else 正在输入…; up to two names, and how many when there are more or
+    // one has no name here (a cat taken out of the list mid-reply).
+    const acts = new Set(cats.map(latest));
+    const action = acts.size === 1 ? [...acts][0] : "正在输入…";
+    const known = cats.map(nameOf).filter(Boolean);
+    if (!known.length) return "正在输入…";
+    if (cats.length === 2 && known.length === 2) return known.join("、") + action;
+    return known.slice(0, 2).join("、") + "等 " + cats.length + " 只" + action;
   }
   // What one polite announcement says when that changes: the header's words
   // (in a single chat with the cat's name, since nothing else is read with

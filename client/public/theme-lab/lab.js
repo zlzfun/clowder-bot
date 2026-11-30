@@ -7,7 +7,8 @@
 //     ← → between palettes, Esc to close;
 //   - 在应用里试: the app itself (/) in its own window, with the palette added
 //     as one style element (again after the app reloads), 拿铁 included: the
-//     app may have a 配色 of its own (docs/xbot-frontend.md item 48).
+//     app may have a 配色 of its own (docs/xbot-frontend.md item 48); the
+//     cats' name colours there are judged on that palette (item 74).
 // The rules (stylesheets, the palette as CSS, a frame's document) are in
 // lab-rules.js; each cat's own colour comes from the app's chat-presence-rules.js.
 (() => {
@@ -219,8 +220,9 @@
   // reloads or is opened again, the element is added again. Light or dark and
   // the app's own 配色 setting stay as the app has them; nothing the app keeps
   // (its settings, its storage) is written. The cats' name colours there are
-  // the app's decision for its own 配色 (it judges them again when its 配色
-  // changes, not when a style is added).
+  // the app's own decision: each time the element is added, changes or goes,
+  // the app is asked to judge them again on the palette now shown
+  // (ClowderPresence.refresh(); it also notices a new style in its <head>).
   let app = null, appTimer = 0, appId = null;
   function tryInApp() {
     const p = byId(state.open);
@@ -249,11 +251,21 @@
     const p = byId(appId);
     let style = doc.getElementById(R.TRY_ID);
     const css = R.overrideCss(p, true);
-    if (!css) { if (style) style.remove(); return; }
-    if (!style) { style = doc.createElement("style"); style.id = R.TRY_ID; }
+    if (!css) { if (style) { style.remove(); retint(); } return; }
+    let changed = false;
+    if (!style) { style = doc.createElement("style"); style.id = R.TRY_ID; changed = true; }
     // Last in <head>, after anything the app added at run time.
     if (style.parentNode !== doc.head || style.nextElementSibling) doc.head.append(style);
-    if (style.textContent !== css) style.textContent = css;
+    if (style.textContent !== css) { style.textContent = css; changed = true; }
+    if (changed) retint();
+  }
+  // The app judges its cats' colours again on what it shows now. An app
+  // still loading (or one without it) does so itself when it starts.
+  function retint() {
+    try {
+      const presence = app && app.ClowderPresence;
+      if (presence && typeof presence.refresh === "function") presence.refresh();
+    } catch (e) { /* the app's own next change judges them again */ }
   }
   $("view-try").addEventListener("click", tryInApp);
 
