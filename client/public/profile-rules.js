@@ -133,6 +133,8 @@
     // Off also ends the reply the cat is in the middle of (it keeps the tools it started with): said while that takes.
     CLOSING_REPLY: "正在关掉，它正在写的回复会停下…",
     WAITING: "等你在系统设置里打开…",
+    // The row on screen while what it said is read again (item 69): neither on nor off is known.
+    CHECKING: "正在确认…",
     // On where this system has no driver (the switch came along with the data from a Mac): it can only be switched off.
     UNSUPPORTED: "现在还用不了：这个系统还不能让猫猫操作电脑。",
     STOP: "不等了",
@@ -240,8 +242,14 @@
   // spin: a request is on its way (it can take seconds), as opposed to the
   // wait, which is the owner's to end. No driver for this system: nothing,
   // unless the cat is on (then it is there to be switched off).
+  // No view: nothing (item 56: neither on nor off can be said truthfully) —
+  // unless the row was on screen when what it said stopped holding and it
+  // is being read again (revalidating, item 69). Then it stays where it was
+  // instead of leaving for the read's time: busy with the spinner and
+  // 正在确认…, inert, never the old on; the failure line, if any, stays.
   function computerRow(view, flow) {
     const f = flow || {};
+    if (!view && f.revalidating) return { shown: true, on: false, busy: true, spin: true, can: false, hint: COMPUTER.CHECKING, note: null, error: f.said && f.said.text ? f.said.text : "" };
     if (!view || (!view.supported && !view.on)) return { shown: false };
     const on = view.on, waiting = !!f.wait && !on;
     const out = { shown: true, on, busy: !!f.busy || waiting, spin: !!f.busy, can: !f.busy && !waiting && (on || (view.supported && view.installed)),

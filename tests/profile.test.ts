@@ -130,6 +130,8 @@ class El {
 }
 class Doc {
   body: El; focused: El | null = null;
+  // document.hidden: the window minimised, or another tab in front (item 69).
+  hidden = false;
   constructor() { this.body = new El(this, 'BODY'); }
   createElement(tag: string) { return new El(this, tag.toUpperCase()); }
   createElementNS(_ns: string, tag: string) { return new El(this, tag.toUpperCase()); }
@@ -163,7 +165,9 @@ const fail = (status: number | undefined, message = 'request failed') => Object.
 // The scripts in a VM with this DOM; timers run only when told to.
 function load(files: string[]) {
   const doc = new Doc();
-  const window: Any = {};
+  // The window's own listeners are kept (focus: the owner back to the window, item 69).
+  const window: Any = { heard: [] as Array<[string, () => void]> };
+  window.addEventListener = (type: string, fn: () => void) => { window.heard.push([type, fn]); };
   let clock = 0, next = 0;
   const timers = new Map<number, { at: number; fn: () => void }>();
   const context = vm.createContext({
@@ -1125,6 +1129,11 @@ function computerRow(page: El) {
     hint: seenText(one(row, 'pf-row-hint')), said: seenText(note), failed: seenText(error),
   };
 }
+
+// The row kept on screen while what it said is read again (item 69): never the old on — off, busy and inert, with
+// the spinner and 正在确认…, until the read answers; a read that fails then takes it away (item 56).
+const checking = (r: ReturnType<typeof computerRow>) => [r.shown, r.on, r.busy, r.locked, r.hint];
+const CHECKING = [true, 'false', 'true', 'true', '正在确认…'];
 
 test('这台电脑 rules: the view only in its own shape, each state\'s words, both names macOS gives the grant, the consent in one sentence, a refusal in the server\'s words', () => {
   const R = load(RULES).window.ClowderProfileRules;
@@ -2096,12 +2105,18 @@ test('这台电脑, item 56: once a turn on has ended, the other cat whose 资�
   await settle();
   assert.deepEqual(c.srv.on, { 墨点: false, 快手: true });
   assert.equal(c.gets('墨点'), 2, 'read again');
-  assert.equal(computerRow(other).shown, false, 'not drawn as on while it is read');
-  assert.equal(c.doc.activeElement, named(other, 'pf-switch')[0], 'focus to 置顶\'s switch beside it, as when the row goes');
+  r = computerRow(other);
+  assert.deepEqual(checking(r), CHECKING, 'not drawn as on while it is read: kept on screen, off, busy and inert, 正在确认… (item 69)');
+  assert.equal(c.doc.activeElement, r.sw, 'focus stays on its switch');
+  r.sw.click();
+  r.row.click();
+  assert.equal(c.layer(), null, 'it cannot be switched meanwhile: nothing asks');
+  assert.deepEqual(c.puts('墨点'), [], 'nothing is sent');
   held.open();
   c.srv.getGate = null;
   await settle();
   assert.equal(computerRow(other).shown, false, 'the read failed: nothing is said about the computer, never the old on');
+  assert.equal(c.doc.activeElement, named(other, 'pf-switch')[0], 'focus to 置顶\'s switch beside it, as when the row goes');
   assert.equal(c.gets('墨点'), 2, 'nothing asks by itself');
   // The profile read again asks again, and the row shows what is true.
   c.srv.getFails = null;
@@ -2146,7 +2161,7 @@ test('这台电脑, item 56: a cat whose own turn on was on its way when another
   slow.open();
   await settle();
   assert.equal(c.gets('快手'), reads + 1, 'read again first');
-  assert.equal(computerRow(p).shown, false, 'not the old on while it is read');
+  assert.deepEqual(checking(computerRow(p)), CHECKING, 'not the old on while it is read: kept on screen, off, busy and inert, 正在确认… (item 69)');
   held.open();
   c.srv.getGate = null;
   await settle();
@@ -2274,7 +2289,7 @@ test('这台电脑, items 56–57: 删除猫猫 — deleted, nothing of its comp
   const held = gate();
   c.srv.getGate = held.p;
   c.P.afterDelete('快手');
-  assert.equal(computerRow(other).shown, false, 'its view may name the deleted cat: not drawn');
+  assert.deepEqual(checking(computerRow(other)), CHECKING, 'its view may name the deleted cat: not drawn; kept on screen, busy, while it is read (item 69)');
   assert.equal(c.gets('墨点'), 2, 'read again');
   held.open();
   c.srv.getGate = null;
@@ -2930,7 +2945,7 @@ test('这台电脑, item 58 review: a refusal naming a cat this page last saw of
   assert.equal(c.srv.refused, 1);
   assert.deepEqual(c.srv.on, { 墨点: true }, 'nothing changed on the server');
   assert.equal(c.gets('墨点'), 2, 'read again');
-  assert.equal(computerRow(a).shown, false, 'while it is read, the old off is not drawn');
+  assert.deepEqual(checking(computerRow(a)), CHECKING, 'while it is read, the old off is not drawn as known: busy and inert, 正在确认… (item 69)');
   c.srv.getGate = null;
   slow.open();
   await settle();
@@ -3343,4 +3358,428 @@ test('item 46: the drawer\'s dialogs and 高级 say once what the layout cannot 
   assert.doesNotMatch(app, /比如：审稿员|分组（可不填）|现在没有排队的任务。|还没有结束的任务。|现在没有在跑的任务。/);
   assert.match(app, /"现在没有在跑或排队的任务。"/, 'with both live sections hidden, the one statement of the state stays');
   assert.match(app, /catFace: \(name, size\) => untipped\(avatar\(name, paintOf\(name\), size\)\),/, 'faces beside printed names carry no tooltip of the name');
+});
+
+// ---------------------------------------------------------------- item 69
+// The owner back to the window: it regains focus, or its tab is shown again (visibilitychange), as the browser tells profile.js.
+const backTo = (d: Any, how: 'focus' | 'visibilitychange') => {
+  for (const [type, fn] of (how === 'focus' ? d.window.heard : d.doc.docListeners) as Array<[string, () => void]>) if (type === how) fn();
+};
+const h2 = (layer: El) => all(layer).find(n => n.tagName === 'H2')!;
+const who = (n: El) => named(n, 'pf-who').map(x => x.textContent);
+
+test('item 69: a cat\'s name in 「」 keeps to one line in 这台电脑\'s words — the dialog\'s title, the sentence naming the cats whose turn ends, the failure line — each name its own .pf-who with the punctuation right after it, the text itself unchanged; a name of any length is kept together, broken only where it is wider than the line', async () => {
+  // The title.
+  const c = computerHouse({ 墨点: true, 年糕: true });
+  const page = c.cat('快手');
+  await settle();
+  computerRow(page).sw.click();
+  let layer = c.layer()!;
+  assert.equal(h2(layer).textContent, '让「快手」用这台电脑？', 'the text as it was');
+  assert.deepEqual(who(h2(layer)), ['「快手」']);
+  assert.equal(h2(layer).kids.length, 3, 'the words before and after it are text, not wrapped');
+  // The sentence naming the cats it switches off: each name on its own.
+  const [why, hand] = named(layer, 'pf-cwhy');
+  assert.equal(why!.textContent, CONSENT_TEXT);
+  assert.deepEqual(who(why!), [], 'no name in it: nothing wrapped');
+  assert.equal(hand!.textContent, '同一时间只有一只猫能用这台电脑：打开后，「墨点」「年糕」的会关掉；它们要是正在回复，那些回复会停下。');
+  assert.deepEqual(who(hand!), ['「墨点」', '「年糕」']);
+  assert.deepEqual(leads(layer), [CONSENT_TEXT, hand!.textContent], 'what the dialog says, word for word');
+  button(layer, '取消').click();
+  // The failure line: the server's sentence naming the other cat.
+  const d = computerDrawer();
+  const p = d.page();
+  await settle();
+  const said = '「墨点」的已经关掉了，但这只猫的没能打开。请再试一次。';
+  d.srv.putFails = Object.assign(fail(502, said), { code: 'computer_not_on' });
+  computerRow(p).sw.click();
+  button(d.layer()!, '打开').click();
+  await settle();
+  const r = computerRow(p);
+  assert.equal(r.failed, said);
+  assert.deepEqual(who(r.error), ['「墨点」']);
+  assert.equal(r.error.getAttribute('role'), 'alert', 'still the alert it was');
+  // Any length is kept together — 16 characters, 17, 30: one wider than the line breaks where it must (profile.css), never out of the dialog.
+  for (const name of ['一二三四五六七八九十甲乙丙丁戊己', '一二三四五六七八九十甲乙丙丁戊己庚', '一二三四五六七八九十'.repeat(3)]) {
+    const x = computerHouse({});
+    x.cat(name);
+    await settle();
+    computerRow(x.panel.firstChild).sw.click();
+    layer = x.layer()!;
+    assert.equal(h2(layer).textContent, '让「' + name + '」用这台电脑？');
+    assert.deepEqual(who(h2(layer)), ['「' + name + '」'], name.length + ' characters');
+  }
+  // The punctuation right after a name (」、 」， 」。 」？ 」！) is in its span, so it never starts a line alone; none after it, none in it.
+  const q = computerDrawer();
+  const qp = q.page();
+  await settle();
+  const long = '一二三四五六七八九十甲乙丙丁戊己庚';
+  const told = '没能打开：「墨点」、「年糕」还开着，先关掉「' + long + '」，再试一次。还是「快手」？是「团子」！就差「栗子」。';
+  q.srv.putFails = Object.assign(fail(502, told), { code: 'computer_not_on' });
+  computerRow(qp).sw.click();
+  button(q.layer()!, '打开').click();
+  await settle();
+  const qr = computerRow(qp);
+  assert.equal(qr.failed, told, 'the sentence itself, character for character');
+  assert.equal(qr.error.textContent, told);
+  assert.deepEqual(who(qr.error), ['「墨点」、', '「年糕」', '「' + long + '」，', '「快手」？', '「团子」！', '「栗子」。']);
+  // profile.css: the name one word, broken only where it would run out; nothing else (no colour, no font, no box of its own,
+  // no white-space: nowrap, which ran a 16-character name out of the dialog's title at 390px).
+  const css = read('client/public/profile.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\n\.pf-who \{ word-break: keep-all; overflow-wrap: anywhere; \}\n/);
+  assert.equal([...css.matchAll(/\.pf-who\b/g)].length, 1, 'one rule');
+});
+
+test('item 69, rules: no view while the row on screen is read again (revalidating) — the row is kept, off, busy with the spinner, inert and saying 正在确认…, never on; a failure line stays with it; without that, no view is no row, as ever; with a view the view decides', () => {
+  const R = load(RULES).window.ClowderProfileRules;
+  assert.equal(R.COMPUTER.CHECKING, '正在确认…');
+  assert.deepEqual(plain(R.computerRow(null, { revalidating: true })), { shown: true, on: false, busy: true, spin: true, can: false, hint: '正在确认…', note: null, error: '' });
+  assert.equal(R.computerRow(null, { revalidating: true, said: { text: '没能关掉，请再试一次。', code: '' } }).error, '没能关掉，请再试一次。');
+  assert.deepEqual(plain(R.computerRow(null, {})), { shown: false });
+  assert.deepEqual(plain(R.computerRow(null, { busy: 'on' })), { shown: false });
+  for (const view of [{ ...READY, on: true }, READY, { ...READY, supported: false }]) {
+    const v = R.computerView(view);
+    assert.deepEqual(plain(R.computerRow(v, { revalidating: true })), plain(R.computerRow(v, {})));
+  }
+});
+
+test('item 69: back to the window with a cat\'s 资料 showing (the window focused again, the tab shown again), its row is read again at once — a grant taken back in System Settings while it is on shows what is wrong, given again it clears; nothing is read with the drawer closed, the window hidden, the profile not yet read, a group shown, or a change on its way; a read on its way is asked once more when it is back', async () => {
+  const c = computerDrawer({ on: true });
+  c.s.sel = TUANZI;
+  const page = c.page();
+  await settle();
+  let r = computerRow(page);
+  assert.deepEqual([r.on, r.said], ['true', '']);
+  assert.equal(c.window.heard.filter(([t]: [string]) => t === 'focus').length, 1, 'one listener for the window, from init');
+  assert.equal(c.doc.docListeners.filter(([t]) => t === 'visibilitychange').length, 1);
+  // Screen recording taken away for CuaDriver meanwhile.
+  Object.assign(c.srv.view, { permissions: 'needed', missing: ['screen_recording'] });
+  let reads = c.gets();
+  backTo(c, 'focus');
+  await settle();
+  assert.equal(c.gets(), reads + 1, 'read at once');
+  r = computerRow(page);
+  assert.deepEqual([r.on, r.said], ['true', '现在还用不了：到系统设置 › 隐私与安全性，在「屏幕录制」里打开 CuaDriver。']);
+  // Given again: the tab shown again says so.
+  Object.assign(c.srv.view, { permissions: 'granted' });
+  delete c.srv.view.missing;
+  reads = c.gets();
+  backTo(c, 'visibilitychange');
+  await settle();
+  assert.equal(c.gets(), reads + 1);
+  r = computerRow(page);
+  assert.deepEqual([r.on, r.said], ['true', '']);
+  // And taken away again, the window's focus.
+  Object.assign(c.srv.view, { permissions: 'needed', missing: ['accessibility'] });
+  backTo(c, 'focus');
+  await settle();
+  assert.match(computerRow(page).said, /^现在还用不了：/);
+  Object.assign(c.srv.view, { permissions: 'granted' });
+  delete c.srv.view.missing;
+  backTo(c, 'focus');
+  await settle();
+  assert.equal(computerRow(page).said, '');
+  // Nothing is read where the row is not in front of the owner.
+  reads = c.gets();
+  c.doc.hidden = true;
+  backTo(c, 'visibilitychange');
+  backTo(c, 'focus');
+  await settle();
+  assert.equal(c.gets(), reads, 'the tab hidden');
+  c.doc.hidden = false;
+  c.s.open = false;
+  backTo(c, 'focus');
+  backTo(c, 'visibilitychange');
+  await settle();
+  assert.equal(c.gets(), reads, 'the drawer closed');
+  c.s.open = true;
+  c.show(c.P.groupPage(GROUP, c.group()));
+  backTo(c, 'focus');
+  await settle();
+  assert.equal(c.gets(), reads, 'a group\'s page shown');
+  c.page();
+  // A change on its way: its answer is what is drawn.
+  const put = gate();
+  c.srv.putGate = put.p;
+  computerRow(page).sw.click();
+  assert.equal(computerRow(page).busy, 'true');
+  backTo(c, 'focus');
+  await settle();
+  assert.equal(c.gets(), reads, 'a change on its way');
+  put.open();
+  c.srv.putGate = null;
+  await settle();
+  // A read on its way: not asked twice at once — once more when it is back (it may be from before), however often the owner came back.
+  const held = gate();
+  c.srv.getGate = held.p;
+  c.page({ ...PROFILE });
+  reads = c.gets();
+  backTo(c, 'focus');
+  backTo(c, 'visibilitychange');
+  await settle();
+  assert.equal(c.gets(), reads, 'a read on its way');
+  held.open();
+  c.srv.getGate = null;
+  await settle();
+  assert.equal(c.gets(), reads + 1, 'asked once more, once');
+  // The profile not read yet (its own read comes with it): nothing.
+  const n = computerDrawer({ on: true });
+  n.page({ name: '快手' });
+  await settle();
+  backTo(n, 'focus');
+  await settle();
+  assert.equal(n.gets(), 0, 'not before the profile is read');
+});
+
+test('item 69: waiting for a macOS grant pauses while the window is hidden (no read every 2 s out of sight); back to it, the row is read at once, not 2 s later — granted, the same request goes and it is on; a cat switched on elsewhere meanwhile is not switched off unasked: the dialog asks again naming it', async () => {
+  const c = computerDrawer({ permissions: 'needed', missing: ['screen_recording'] });
+  c.s.sel = TUANZI;
+  const page = c.page();
+  await settle();
+  computerRow(page).sw.click();
+  button(c.layer()!, '打开').click();
+  await settle();
+  assert.equal(computerRow(page).hint, '等你在系统设置里打开…');
+  let reads = c.gets();
+  c.advance(2000); await settle();
+  assert.equal(c.gets(), reads + 1, 'every 2 s while it shows');
+  // The owner goes to System Settings: the window hidden, no reads.
+  c.doc.hidden = true;
+  reads = c.gets();
+  c.advance(2000); await settle();
+  c.advance(10_000); await settle();
+  assert.equal(c.gets(), reads, 'paused while the window is hidden');
+  // The grant given there, and back: read at once; granted, the same request once more, and it is on.
+  Object.assign(c.srv.view, { permissions: 'granted' });
+  delete c.srv.view.missing;
+  c.doc.hidden = false;
+  backTo(c, 'visibilitychange');
+  await settle();
+  assert.equal(c.gets(), reads + 1, 'at once, not after another 2 s');
+  assert.deepEqual(c.puts(), [true, true]);
+  let r = computerRow(page);
+  assert.deepEqual([r.on, r.busy, r.hint, r.said], ['true', null, '', '']);
+  const done = c.gets();
+  c.advance(10_000); await settle();
+  assert.equal(c.gets(), done, 'the wait is over');
+  // Back by the window's focus, still waiting: read at once, and the wait goes on every 2 s from there.
+  const f = computerDrawer({ permissions: 'needed', missing: ['accessibility'] });
+  const fp = f.page();
+  await settle();
+  computerRow(fp).sw.click();
+  button(f.layer()!, '打开').click();
+  await settle();
+  f.doc.hidden = true;
+  f.advance(2000); await settle();
+  reads = f.gets();
+  f.doc.hidden = false;
+  backTo(f, 'focus');
+  await settle();
+  assert.equal(f.gets(), reads + 1);
+  assert.equal(computerRow(fp).hint, '等你在系统设置里打开…', 'still missing: still waiting');
+  f.advance(1999); await settle();
+  assert.equal(f.gets(), reads + 1);
+  f.advance(1); await settle();
+  assert.equal(f.gets(), reads + 2, 'the wait goes on');
+  // Another cat switched on elsewhere while the window was hidden, and the grant given: back, nothing is sent,
+  // the wait ends with the switch off, and the dialog asks again naming that cat.
+  const h = computerHouse({});
+  h.srv.grants = 'needed';
+  const hp = h.cat('快手');
+  await settle();
+  computerRow(hp).sw.click();
+  button(h.layer()!, '打开').click();
+  await settle();
+  assert.equal(computerRow(hp).hint, '等你在系统设置里打开…');
+  h.doc.hidden = true;
+  h.srv.on.墨点 = true;
+  h.srv.grants = 'granted';
+  h.advance(2000); await settle();
+  assert.deepEqual(h.puts('快手'), [true]);
+  h.doc.hidden = false;
+  backTo(h, 'visibilitychange');
+  await settle();
+  assert.deepEqual(h.puts('快手'), [true], 'nothing sent: 墨点 was not named');
+  r = computerRow(hp);
+  assert.deepEqual([r.on, r.busy, r.hint], ['false', null, '']);
+  assert.deepEqual(leads(h.layer()!), [CONSENT_TEXT, HANDS('墨点')]);
+  button(h.layer()!, '取消').click();
+  assert.deepEqual(h.srv.on, { 墨点: true });
+});
+
+test('item 69: only the row in front of the owner is kept while it is read again — a new page for that cat (another cat shown and back) starts with no row until a read answers, as every new page does', async () => {
+  const c = computerHouse({ 墨点: true });
+  c.cat('快手');
+  await settle();
+  const put = gate();
+  c.srv.putGate = put.p;
+  computerRow(c.panel.firstChild).sw.click();
+  button(c.layer()!, '打开').click();
+  const other = c.cat('墨点');
+  await settle();
+  assert.equal(computerRow(other).on, 'true');
+  const held = gate();
+  c.srv.getGate = held.p;
+  put.open();
+  c.srv.putGate = null;
+  await settle();
+  assert.deepEqual(checking(computerRow(other)), CHECKING, 'kept while it is read');
+  c.cat('快手');
+  const again = c.cat('墨点');
+  assert.notEqual(again, other, 'a new page');
+  assert.equal(computerRow(again).shown, false, 'nothing of it was on screen: no row until the read answers');
+  held.open();
+  c.srv.getGate = null;
+  await settle();
+  const r = computerRow(again);
+  assert.deepEqual([r.shown, r.on, r.busy, r.hint], [true, 'false', null, '']);
+});
+
+// ---------------------------------------------------------------- item 69, review
+test('item 69 review: back to the window while a read is on its way — that read was asked before the owner went to System Settings and answers what was true then; it is asked once more when it is back, so a grant taken back shows at once; a wait for a grant goes on from that read, and turns on without 2 s more', async () => {
+  // On, and the profile read again: its read of the computer answers granted (asked then), held.
+  const h = computerHouse({ 快手: true });
+  const page = h.cat('快手');
+  await settle();
+  let r = computerRow(page);
+  assert.deepEqual([r.on, r.said], ['true', '']);
+  const held = gate();
+  h.srv.getHold = held.p;
+  h.cat('快手');
+  h.srv.getHold = null;
+  const reads = h.gets('快手');
+  // Screen recording taken back meanwhile; back to the window (both ways) while that read is still on its way.
+  h.srv.grants = 'needed';
+  backTo(h, 'focus');
+  backTo(h, 'visibilitychange');
+  await settle();
+  assert.equal(h.gets('快手'), reads, 'not asked twice at once');
+  held.open();
+  await settle();
+  assert.equal(h.gets('快手'), reads + 1, 'asked once more when it is back, once');
+  r = computerRow(page);
+  assert.deepEqual([r.on, r.busy, r.said], ['true', null, '现在还用不了：到系统设置 › 隐私与安全性，在「屏幕录制」里打开 CuaDriver。'], 'what is true now, not the granted the older read heard');
+  // Waiting for the grant: the wait's own read (needed, asked before it was given) on its way when the owner comes back.
+  const w = computerHouse({});
+  w.srv.grants = 'needed';
+  const wp = w.cat('快手');
+  await settle();
+  computerRow(wp).sw.click();
+  button(w.layer()!, '打开').click();
+  await settle();
+  assert.equal(computerRow(wp).hint, '等你在系统设置里打开…');
+  const late = gate();
+  w.srv.getHold = late.p;
+  w.advance(2000);
+  w.srv.getHold = null;
+  await settle();
+  const before = w.gets('快手');
+  w.srv.grants = 'granted';
+  backTo(w, 'focus');
+  await settle();
+  assert.equal(w.gets('快手'), before);
+  late.open();
+  await settle();
+  assert.equal(w.gets('快手'), before + 1, 'read once more');
+  assert.deepEqual(w.puts('快手'), [true, true], 'granted: the same request once more, at once');
+  r = computerRow(wp);
+  assert.deepEqual([r.on, r.busy, r.hint, r.said], ['true', null, '', '']);
+  const done = w.gets('快手');
+  w.advance(10_000); await settle();
+  assert.equal(w.gets('快手'), done, 'the wait is over');
+  // Still missing when it is back: the wait goes on every 2 s from that read.
+  const s2 = computerHouse({});
+  s2.srv.grants = 'needed';
+  const sp = s2.cat('快手');
+  await settle();
+  computerRow(sp).sw.click();
+  button(s2.layer()!, '打开').click();
+  await settle();
+  const slow = gate();
+  s2.srv.getHold = slow.p;
+  s2.advance(2000);
+  s2.srv.getHold = null;
+  await settle();
+  backTo(s2, 'focus');
+  slow.open();
+  await settle();
+  const n = s2.gets('快手');
+  assert.equal(computerRow(sp).hint, '等你在系统设置里打开…');
+  s2.advance(1999); await settle();
+  assert.equal(s2.gets('快手'), n);
+  s2.advance(1); await settle();
+  assert.equal(s2.gets('快手'), n + 1, 'the wait goes on');
+});
+
+test('item 69 review: while the row is read again its switch shows off only because a switch has no "not known" — 正在确认… is what the switch is described by and is a status (said as it comes); with a failure line both describe it; once the read answers, the description is what it was, and the busy line of a change is no status', async () => {
+  const hintOf = (r: ReturnType<typeof computerRow>) => one(r.row, 'pf-row-hint');
+  // Another cat's turn on ends while this one's row is on screen.
+  const c = computerHouse({ 墨点: true });
+  c.cat('快手');
+  await settle();
+  const put = gate();
+  c.srv.putGate = put.p;
+  computerRow(c.panel.firstChild).sw.click();
+  button(c.layer()!, '打开').click();
+  c.srv.putGate = null;
+  let r = computerRow(c.panel.firstChild);
+  assert.equal(r.hint, '正在打开…');
+  assert.equal(hintOf(r).getAttribute('role'), null, 'a change\'s busy line is not a status (the switch is busy, as ever)');
+  assert.equal(r.sw.getAttribute('aria-describedby'), null);
+  const other = c.cat('墨点');
+  await settle();
+  const held = gate();
+  c.srv.getGate = held.p;
+  put.open();
+  await settle();
+  r = computerRow(other);
+  assert.deepEqual(checking(r), CHECKING);
+  const hint = hintOf(r);
+  assert.ok(hint.id, 'the line has an id');
+  assert.equal(r.sw.getAttribute('aria-describedby'), hint.id, 'the switch is described by 正在确认…, not left an unexplained off');
+  assert.equal(hint.textContent, '正在确认…');
+  assert.equal(hint.getAttribute('role'), 'status');
+  held.open();
+  c.srv.getGate = null;
+  await settle();
+  r = computerRow(other);
+  assert.deepEqual([r.shown, r.on, r.busy, r.hint], [true, 'false', null, '']);
+  assert.equal(r.sw.getAttribute('aria-describedby'), null, 'read: described as before');
+  assert.equal(hint.getAttribute('role'), null);
+  // Its own change failed and may be from before (stale): the failure line and 正在确认… both, then the line alone.
+  const x = computerHouse({});
+  x.cat('快手');
+  await settle();
+  computerRow(x.panel.firstChild).sw.click();
+  const slow = gate();
+  x.srv.putGate = slow.p;
+  button(x.layer()!, '打开').click();
+  x.srv.putGate = null;
+  await settle();
+  x.cat('墨点');
+  await settle();
+  computerRow(x.panel.firstChild).sw.click();
+  button(x.layer()!, '打开').click();
+  await settle();
+  assert.deepEqual(x.srv.on, { 墨点: true });
+  // Back to 快手 (a new page, busy as its change is): its answer fails, made before 墨点's.
+  const p = x.cat('快手');
+  const said = '「墨点」的已经关掉了，但这只猫的没能打开。请再试一次。';
+  x.srv.putFails = Object.assign(fail(502, said), { code: 'computer_not_on' });
+  const again = gate();
+  x.srv.getGate = again.p;
+  slow.open();
+  await settle();
+  r = computerRow(p);
+  assert.deepEqual(checking(r), CHECKING, 'not believed: read again first');
+  assert.equal(r.failed, said, 'the failure line stays with it');
+  assert.equal(r.sw.getAttribute('aria-describedby'), hintOf(r).id + ' ' + r.error.id);
+  assert.equal(hintOf(r).getAttribute('role'), 'status');
+  again.open();
+  x.srv.getGate = null;
+  await settle();
+  r = computerRow(p);
+  assert.deepEqual([r.shown, r.on, r.busy, r.hint, r.failed], [true, 'false', null, '', said]);
+  assert.equal(r.sw.getAttribute('aria-describedby'), r.error.id, 'the failure line alone, as before item 69');
+  assert.equal(hintOf(r).getAttribute('role'), null);
 });

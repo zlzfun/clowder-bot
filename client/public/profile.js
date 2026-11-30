@@ -36,6 +36,25 @@
   let seq = 0;
   const uid = (prefix) => "pf-" + prefix + "-" + ++seq;
   const setText = (n, text) => { if (n.textContent !== text) n.textContent = text; };
+  // A cat's name in 「」 keeps to one line (.pf-who, profile.css): at 390px
+  // wide a short name could break after its opening bracket and leave the
+  // rest on the next line. The punctuation right after it (」？ 」。 」，)
+  // goes in the same span, so it never starts a line alone. A name wider
+  // than the line breaks where it must, so it never runs out of the dialog
+  // or the panel. The element's text is the sentence itself, character for
+  // character.
+  const QUOTED = /「[^「」\n]+」[。？！，、]?/gu;
+  function setQuotedText(el, text) {
+    const s = String(text == null ? "" : text), parts = [];
+    let at = 0;
+    for (const m of s.matchAll(QUOTED)) {
+      if (m.index > at) parts.push(s.slice(at, m.index));
+      parts.push(node("span", "pf-who", m[0]));
+      at = m.index + m[0].length;
+    }
+    if (at < s.length) parts.push(s.slice(at));
+    el.replaceChildren(...parts);
+  }
   // Why a change did not stick, after a line that already says what did not happen (no second 没能完成：).
   const reason = (err) => H.visibleError(err).replace(/^没能完成：/, "");
 
@@ -45,8 +64,9 @@
 
   // ------------------------------------------------------------ small parts
   // A status line under a section: what a request came to, in place.
-  function say(line, text, bad) {
-    line.textContent = text || "";
+  // quoted: a cat's name in 「」 kept to one line (setQuotedText).
+  function say(line, text, bad, quoted) {
+    if (quoted) setQuotedText(line, text || ""); else line.textContent = text || "";
     line.hidden = !text;
     line.classList.toggle("bad", !!bad);
     line.setAttribute("role", bad ? "alert" : "status");
@@ -107,7 +127,7 @@
     for (const n of quiet) n.inert = true;
     let downOnRoot = false;
     const L = {
-      card, body, actions, alive: true, busy: false,
+      card, head, body, actions, alive: true, busy: false,
       error(text) { error.textContent = text || ""; error.hidden = !text; },
       close(force) {
         if (!L.alive || (L.busy && !force)) return;
@@ -350,6 +370,7 @@
     // Its busy line carries the app's spinner (the sidebar's, from the shell) while a request is on its way: it can take seconds.
     const compHint = node("span", "pf-row-hint"), compSpin = node("span", "pf-spin"), compHintText = node("span");
     compHint.hidden = true;
+    compHint.id = uid("computer-hint");
     compSpin.hidden = true;
     compSpin.setAttribute("aria-hidden", "true");
     if (H.spin) compSpin.append(H.spin());
@@ -373,8 +394,9 @@
     compError.hidden = true;
     compError.id = uid("computer-error");
     // A new page for the cat asks again; only a change or a wait in progress keeps what it was last told.
+    // Nothing of it was on screen, so its row is not there until the read answers.
     const cs = computerOf(key);
-    if (!cs.busy && !cs.wait) cs.view = null;
+    if (!cs.busy && !cs.wait) { cs.view = null; cs.revalidating = false; }
 
     // 对话: start a new one (chat-history.js's 新对话 dialog, which asks the
     // server and says why it cannot while the cat is busy), or open a saved
@@ -477,9 +499,9 @@
   // The page shown for this cat now, if any (the one drawn last for it).
   const pageOf = (key) => (S.cat && S.cat.key === key ? S.cat : null);
   // A section's status line as its cat's state says (rewritten only when it changes).
-  function sayAs(line, said) {
+  function sayAs(line, said, quoted) {
     const text = said ? said.text : "", bad = !!(said && said.bad);
-    if (line.textContent !== text || line.classList.contains("bad") !== bad || line.hidden !== !text) say(line, text, bad);
+    if (line.textContent !== text || line.classList.contains("bad") !== bad || line.hidden !== !text) say(line, text, bad, quoted);
   }
 
   // The switch says what the list says, and only that: while a change is on
@@ -519,7 +541,7 @@
   // profile-rules.js's. What it is doing, by cat and apart from the page, as
   // 置顶's saves:
   //   { view, reading, again, busy: "" | "on" | "off", stale, ending, wait: {missing, told} | null,
-  //     said: {text, code} | null, n, applied, timer }
+  //     said: {text, code} | null, n, applied, timer, revalidating }
   // ending: the cat was replying when off was asked (the shell's replying
   // hook: the status poll's running turns, or the open chat's live reply);
   // off ends that reply, and the busy line says so while it does.
@@ -533,17 +555,23 @@
   // read again first). Answers are
   // numbered: one asked for before a later answer arrived is not drawn, and
   // nothing is read while a change is on its way (its answer is the view).
+  // revalidating: the view was dropped while its row was on screen; the row
+  // stays there, busy, until the read that follows answers (item 69).
   // The only repeated request is the wait for a macOS grant, every 2 s while
-  // that cat's 资料 is showing.
+  // that cat's 资料 is showing (and the window is not hidden); coming back to
+  // the window reads that 资料's row again at once (onReturn).
   const computers = new Map();
   const WAIT_MS = 2000;
   function computerOf(key) {
     let cs = computers.get(key);
-    if (!cs) computers.set(key, (cs = { view: null, reading: false, again: false, busy: "", stale: false, ending: false, wait: null, said: null, n: 0, applied: 0, timer: 0 }));
+    if (!cs) computers.set(key, (cs = { view: null, reading: false, again: false, busy: "", stale: false, ending: false, wait: null, said: null, n: 0, applied: 0, timer: 0, revalidating: false }));
     return cs;
   }
   const computerPath = (name) => "/xbot-api/bots/" + enc(name) + "/computer";
-  const showing = (P) => P.root.isConnected && (!H.open || H.open());
+  // On screen: in the page, the drawer open, the window not hidden (another tab, minimised).
+  const showing = (P) => P.root.isConnected && (!H.open || H.open()) && !(typeof document !== "undefined" && document.hidden);
+  // The row is on screen for the owner now (kept there while it is read again).
+  const rowShown = (P) => !!P && !!P.comp && !P.comp.hidden && showing(P);
   function repaintComputer(key) { const P = pageOf(key); if (P) paintComputer(P); }
 
   // A command to run, copyable: quick-create.js's chip and its look
@@ -576,6 +604,11 @@
     if (!row.shown && !P.comp.hidden && P.comp.contains(document.activeElement)) P.pinSwitch.focus();
     P.comp.hidden = !row.shown;
     const note = row.shown ? row.note : null, error = row.shown ? row.error : "";
+    // Read again (item 69): the switch shows off only because a switch can
+    // say nothing but on or off, so 正在确认… is what is said with it — its
+    // description, and announced as it comes (a status) — until the read answers.
+    const checking = row.shown && !cs.view && !!cs.revalidating && !!row.hint;
+    if (checking) P.compHint.setAttribute("role", "status"); else P.compHint.removeAttribute("role");
     if (row.shown) {
       sw.setAttribute("aria-checked", String(row.on));
       if (row.busy) sw.setAttribute("aria-busy", "true"); else sw.removeAttribute("aria-busy");
@@ -593,8 +626,9 @@
       P.compStop.hidden = !note.stop;
       P.compCmd.hidden = !note.command;
     }
-    sayAs(P.compError, error ? { text: error, bad: true } : null);
-    const told = [note ? P.compNote.id : "", error ? P.compError.id : ""].filter(Boolean).join(" ");
+    // The server's sentence may name a cat (「墨点」的已经关掉…).
+    sayAs(P.compError, error ? { text: error, bad: true } : null, true);
+    const told = [checking ? P.compHint.id : "", note ? P.compNote.id : "", error ? P.compError.id : ""].filter(Boolean).join(" ");
     if (told) sw.setAttribute("aria-describedby", told); else sw.removeAttribute("aria-describedby");
     if (leaving && row.shown) sw.focus();
     if (cs.wait && !cs.busy) waitAgain(P.key);
@@ -614,8 +648,11 @@
     const words = R.computerConsent(name, others, lingering);
     // Focus comes back to the switch of the page showing this cat then.
     const L = dialog(words.title, () => { const p = pageOf(key); return p ? p.compSwitch : null; });
-    L.body.append(node("p", "pf-lead pf-cwhy", words.text));
-    if (words.handover) L.body.append(node("p", "pf-lead pf-cwhy", words.handover));
+    // Its name in the title, and the cats the handover names, each on one line.
+    setQuotedText(L.head, words.title);
+    const lead = (text) => { const p = node("p", "pf-lead pf-cwhy"); setQuotedText(p, text); return p; };
+    L.body.append(lead(words.text));
+    if (words.handover) L.body.append(lead(words.handover));
     const cancel = button("secondary", "取消", () => L.close());
     const go = node("button", "primary", R.COMPUTER.YES);
     go.type = "submit";
@@ -653,6 +690,8 @@
     // Another cat was switched on while this was on its way (forget): this answer may be from before that.
     const stale = cs.stale;
     cs.stale = false;
+    // Its row stays on screen, busy, while it is read again (stale: below); else the answer is what is drawn.
+    cs.revalidating = stale && rowShown(pageOf(key));
     // One cat at a time: turning on may have switched the others off, also
     // when it was refused afterwards; refused because the cats it would touch
     // are not the ones the owner confirmed (computer_confirm_changed), they
@@ -684,7 +723,8 @@
     if (failed || !view || stale) {
       endWait(cs);
       if (failed) cs.said = { text: R.computerError(failed, enabled), code: String(failed.code || "") };
-      // Not drawn as true: nothing is said about the computer until it is read again.
+      // Not drawn as true: nothing is said about the computer until it is read
+      // again — the row on screen stays, busy and never on (revalidating).
       if (stale) cs.view = null;
       repaintComputer(key);
       // What is true now, read again (a read that fails keeps the last answer: after
@@ -712,6 +752,8 @@
     if (cs.again) { cs.again = false; if (!cs.busy) return readComputer(key, name); }
     if (cs.busy || n <= cs.applied) return;
     cs.applied = n;
+    // Read: the row shows what it says; failed with nothing to show, the row kept on screen goes (item 56).
+    cs.revalidating = false;
     // A read that fails keeps the last answer; with none, nothing is said about the computer.
     if (view) cs.view = view;
     // computer_on_unknown said it was not known whether this cat went on: a read that says on settles it.
@@ -752,16 +794,20 @@
   // than its absence) — a read that fails leaves it so, and its 资料 asks
   // again whenever its profile is read again. The cat whose 资料 is drawn is
   // read now; a read already on its way is asked once more when it is back.
+  // A row on screen does not leave for the read's time (item 69): it stays,
+  // busy, 正在确认…, with the switch off and inert, until the read answers;
+  // focus on it stays. A read that fails then takes it away as above.
   // A cat with its own change on its way stays busy as it is: that answer may
   // be from before now, so it is read again before it is believed (stale).
   function forget(k) {
     const cs = computers.get(k);
     if (!cs) return;
     if (cs.busy) { cs.stale = true; return; }
+    const P = pageOf(k);
+    cs.revalidating = rowShown(P);
     cs.view = null;
     cs.applied = cs.n;
     if (cs.reading) cs.again = true;
-    const P = pageOf(k);
     if (!P) return;
     paintComputer(P);
     if (!cs.reading) readComputer(k, P.data.name || P.sel.id);
@@ -792,6 +838,29 @@
   function endWait(cs) {
     cs.wait = null;
     if (cs.timer) { clearTimeout(cs.timer); cs.timer = 0; }
+  }
+  // Back to the window (it regains focus, or its tab is shown again) with a
+  // cat's 资料 showing: its row is read again at once. A grant may have been
+  // given or taken back in System Settings meanwhile, which nothing else
+  // tells this page; a wait for a grant, paused while the window was hidden
+  // (showing), goes on from this read without waiting 2 s more. Not before
+  // the profile has been read (its own read is on its way), nor while a
+  // change is on its way (its answer is what is drawn, read again where it
+  // may be from before). A read already on its way may have been asked
+  // before the grant changed: it is asked once more when it is back (again),
+  // and a wait goes on from that one.
+  function onReturn() {
+    if (typeof document !== "undefined" && document.hidden) return;
+    const P = S.cat;
+    if (!P || !P.profileSeen || !showing(P)) return;
+    const cs = computerOf(P.key);
+    if (cs.busy) return;
+    if (cs.reading) { cs.again = true; return; }
+    // This read is the wait's next one.
+    if (cs.timer) { clearTimeout(cs.timer); cs.timer = 0; }
+    readComputer(P.key, P.data.name || P.sel.id).then(() => {
+      if (cs.wait && !cs.busy && pageOf(P.key) === P && showing(P)) waitAgain(P.key);
+    });
   }
   // 不等了: nothing was switched, so the switch stays off at once. The server
   // is told (PUT {enabled: false}: it asks the driver it started for this to
@@ -1158,8 +1227,17 @@
     return menu;
   }
 
+  let listening = false;
+  function init(hooks) {
+    H = hooks;
+    if (listening) return;
+    listening = true;
+    if (typeof window.addEventListener === "function") window.addEventListener("focus", onReturn);
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") document.addEventListener("visibilitychange", onReturn);
+  }
+
   window.ClowderProfile = Object.freeze({
-    init: (hooks) => { H = hooks; },
+    init,
     catHead, groupHead, catPage, groupPage, groupMenu, renameGroup, removeGroup,
     // A cat was deleted (这台电脑: what the page heard about its switch, and about it in the others' views).
     afterDelete,

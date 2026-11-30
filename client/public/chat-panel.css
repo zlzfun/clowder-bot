@@ -44,7 +44,22 @@
      standing fill would cut off. Its group seams follow the fill. */
   .main.pb-beside .top-title.on:hover:not(:disabled) { background: var(--hover); }
   .main.pb-beside .top-title.on:hover:not(:disabled) .avatar.group { --seat-seam: var(--hover); }
+
+  /* The chip has just opened the panel beside the chat and moved from under
+     the pointer (chat-panel.js): until the pointer moves away, neither the
+     header nor the panel's head (where the card is only a little wider than
+     the line) is a window drag area in the desktop app (app.css's .in-app
+     .top, .in-app .phdr), so a second click on their blank reaches the page
+     and closes the panel again. */
+  .main.pb-beside.pb-reclick :is(.top, .phdr) { --app-region: no-drag; -webkit-app-region: no-drag; }
 }
+
+/* An open panel that becomes the drawer because the room went (the window or
+   the sidebar narrowed across the line, at any width): its scrim is there at
+   once rather than fading in as when the drawer is opened (chat-presence.css).
+   chat-panel.js takes the class away only once the scrim is hidden or the
+   panel opens or closes, so the fade never starts late. */
+.panel-scrim.pb-instant:not([hidden]) { animation: none; }
 
 /* A cat's face beside its reply opens the details as the chip does
    (chat-panel.js). It is a pointer target only: the chip and ⌘/Ctrl+\ are the

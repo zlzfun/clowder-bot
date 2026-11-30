@@ -124,6 +124,14 @@ html[data-theme="dark"] .pf-head.tinted .pf-portrait::before {
    naming the other cat, and the server's longer refusals) wrap as the note
    does, with no single character left on a phone's last line. */
 .pf-cnote + p.pf-line, .pf-lead.pf-cwhy { text-wrap: pretty; }
+/* A cat's name in 「」 there, and in the dialog's title, keeps to one line
+   (profile.js, setQuotedText; item 69): at 390px a short name could break
+   after its opening bracket. Its characters are one word (keep-all), with
+   the punctuation right after it (」？ 」。), so it moves to the next line
+   whole; a name wider than the line breaks where it must (anywhere) rather
+   than running out of the dialog or the panel, and the words after it go
+   on beside its end. */
+.pf-who { word-break: keep-all; overflow-wrap: anywhere; }
 
 /* 对话: 新对话 and the saved conversations under it. */
 .psec.pf-convs { padding-top: var(--x-s6); }
