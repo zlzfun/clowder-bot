@@ -109,7 +109,7 @@ test('a reply that is only a card is a message, in single chats and groups, and 
   assert.deepEqual((await (await r.call('/search?q=' + encodeURIComponent('品味信号'))).json()).results, [], 'the engine’s wording is not what was said');
   r.native.messages.get(r.thread.id)!.pop();
   r.native.messages.set(r.thread.id, r.native.messages.get(r.thread.id)!.slice(0, 2));
-  assert.deepEqual((await r.bridge.activity.read(r.thread.id)).last, { messageId: 'list', time: new Date(2000).toISOString(), from: 'cat', catId: r.cat.id, catName: 'Ada', text: '今天', files: 0 });
+  assert.deepEqual((await r.bridge.activity.read(r.thread.id)).last, { messageId: 'list', time: new Date(2000).toISOString(), from: 'cat', catId: r.cat.id, catName: 'Ada', text: '今天', firstLine: '今天', files: 0 });
 
   await r.bridge.createBot({ name: 'Bob' });
   const group = await (await r.call('/groups', 'POST', { members: ['Ada', 'Bob'] })).json();

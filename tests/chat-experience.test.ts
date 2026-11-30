@@ -10,6 +10,7 @@ import { ApiError } from '../server/errors.js';
 import { NativeClient } from '../server/native/client.js';
 import { nativeUploadPath } from '../server/native/file-path.js';
 import { NativeFixture } from './native-fixture.js';
+import { firstPlainLine, plainLine } from '../server/native/text.js';
 import type { NativeMessage } from '../server/native/types.js';
 
 async function setup(t:any) {
@@ -106,9 +107,9 @@ test('a conversation says what was said last: the owner counts, the invitation, 
   r.native.messages.set(r.thread.id,[user('invite',900,'聊天页的开场邀请…')]);
   assert.equal(await last(),null);
   r.native.messages.get(r.thread.id)!.push(r.reply('hello',1000,'你好呀，\n我是 Ada。\n\n[Ada/gpt🐾]'));
-  assert.deepEqual(await last(),{messageId:'hello',time:new Date(1000).toISOString(),from:'cat',catId:r.cat.id,catName:'Ada',text:'你好呀， 我是 Ada。',files:0});
+  assert.deepEqual(await last(),{messageId:'hello',time:new Date(1000).toISOString(),from:'cat',catId:r.cat.id,catName:'Ada',text:'你好呀， 我是 Ada。',firstLine:'你好呀，',files:0});
   r.native.messages.get(r.thread.id)!.push(user('ask',2000,'帮我看看这份资料'));
-  assert.deepEqual(await last(),{messageId:'ask',time:new Date(2000).toISOString(),from:'owner',text:'帮我看看这份资料',files:0});
+  assert.deepEqual(await last(),{messageId:'ask',time:new Date(2000).toISOString(),from:'owner',text:'帮我看看这份资料',firstLine:'帮我看看这份资料',files:0});
   // A reply still being written, an execution summary and a silent turn leave the line as it was.
   const extra={stream:{turnInvocationId:'turn'}};
   r.native.messages.get(r.thread.id)!.push({...r.reply('draft',2100,'写到一半'),isDraft:true},r.reply('silent',2300,'SILENT'));
@@ -129,9 +130,13 @@ test('a conversation says what was said last: the owner counts, the invitation, 
   assert.equal((await last())!.text,'a'.repeat(138)+'…');
   // A cat writes Markdown; the list shows its words, not the marks. What the owner typed stays as typed.
   r.native.messages.get(r.thread.id)!.push(r.reply('marked',2900,'## 结论\n\n看过说明，要点写进了 `结果.md`。\n\n简单说：纸箱让猫觉得**安全又暖和**。'));
-  assert.equal((await last())!.text,'结论 看过说明，要点写进了 结果.md。 简单说：纸箱让猫觉得安全又暖和。');
-  r.native.messages.get(r.thread.id)!.push({id:'typed',type:'user',content:'**加粗**是这样写的吗',timestamp:2950,threadId:r.thread.id,userId:'clowder-bot-owner'} as never);
-  assert.equal((await last())!.text,'**加粗**是这样写的吗');
+  const markedLast = (await last())!;
+  assert.equal(markedLast.text,'结论 看过说明，要点写进了 结果.md。 简单说：纸箱让猫觉得安全又暖和。');
+  assert.equal(markedLast.firstLine,'结论');
+  r.native.messages.get(r.thread.id)!.push({id:'typed',type:'user',content:'**加粗**是这样写的吗\n第二行',timestamp:2950,threadId:r.thread.id,userId:'clowder-bot-owner'} as never);
+  const typedLast = (await last())!;
+  assert.equal(typedLast.text,'**加粗**是这样写的吗 第二行');
+  assert.equal(typedLast.firstLine,'**加粗**是这样写的吗');
   r.native.messages.get(r.thread.id)!.push(r.reply('emoji2',2990,'a'.repeat(138)+'🐱b'));
   // The status read carries it for each cat; a conversation that cannot be read has none.
   const status=await(await r.call('/bots/status')).json();assert.equal(status.bots[0].activity.last.messageId,'emoji2');
@@ -404,4 +409,28 @@ test('folded cat single-emoji reactions are excluded from unread count and lates
   const grpAct = await (await r.call(`/groups/${group.id}/activity`)).json();
   assert.equal(grpAct.unread, 1);
   assert.equal(grpAct.latestMessageId, 'bob-emoji');
+});
+
+test('T-08: firstPlainLine extracts the first non-empty visible line without merging paragraphs or dropping quoted signatures', () => {
+  assert.equal(firstPlainLine('[Ada/gpt🐾]\n\n\n## 第一段 **标题**\n第二段说明', 140, 'Ada'), '第一段 标题');
+  assert.equal(firstPlainLine('[Bob/gpt🐾]\n\n这是 Bob 的署名。', 140, 'Ada'), '[Bob/gpt🐾]');
+  assert.equal(firstPlainLine('```ts\nconst x = 1;\n```\n解释'), 'const x = 1;');
+  assert.equal(firstPlainLine('```\n```\n正文第一行\n第二行'), '正文第一行');
+  assert.equal(firstPlainLine('| --- | :---: |\n| 项 | 值 |\n| 一 | 二 |'), '项 值');
+  assert.equal(firstPlainLine('> 引用第一行\n> 引用第二行'), '引用第一行');
+  assert.equal(firstPlainLine('- [x] 已完成\n- [ ] 待办'), '已完成');
+  assert.equal(firstPlainLine('![](https://example.com/a.png)\n[说明链接](https://example.com/b_(c))\n后续'), '说明链接');
+  assert.equal(firstPlainLine('   \n[Ada🐾]\n  ', 140, 'Ada'), '');
+  assert.equal(firstPlainLine('a'.repeat(138) + '🐱b\n第二行'), 'a'.repeat(138) + '…');
+  assert.equal(plainLine('第一行\n\n第二行'), '第一行 第二行');
+});
+
+test('T-08: Activity.read preserves another cat’s quoted signature in firstLine while stripping the speaker’s own signature', async t => {
+  const r = await setup(t);
+  r.native.messages.set(r.thread.id, [r.reply('quoted', 1000, '[Bob/gpt🐾]\n\n这是 Bob 的署名。')]);
+  const quotedLast = (await r.bridge.activity.read(r.thread.id)).last!;
+  assert.equal(quotedLast.firstLine, '[Bob/gpt🐾]');
+  r.native.messages.set(r.thread.id, [r.reply('own-sig', 2000, '[Ada/gpt🐾]\n\n这是我说的第一行。\n第二行。')]);
+  const ownLast = (await r.bridge.activity.read(r.thread.id)).last!;
+  assert.equal(ownLast.firstLine, '这是我说的第一行。');
 });

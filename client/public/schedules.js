@@ -246,7 +246,12 @@
     title.id = uid("title");
     root.setAttribute("aria-labelledby", title.id);
     const head = node("div", "sched-head"), tools = node("div", "sched-tools");
-    const refreshBtn = button("text-btn sched-refresh", "刷新", () => { if (!v.loading) load(); });
+    // 刷新 is the drawer's own refresh: the 28px icon button 文件 and 任务 use
+    // (workspace.js), its name for a screen reader and the tooltip. Without
+    // the icon it stays the word.
+    const refreshIcon = glyph("refresh-cw");
+    const refreshBtn = button(refreshIcon ? "ghost ws-ib sched-refresh" : "text-btn sched-refresh", refreshIcon ? null : "刷新", () => { if (!v.loading) load(); });
+    if (refreshIcon) { refreshBtn.setAttribute("data-tip", "刷新"); refreshBtn.setAttribute("aria-label", "刷新"); refreshBtn.append(refreshIcon); }
     const addBtn = button("text-btn sched-add", "新建", () => openForm());
     addBtn.setAttribute("aria-expanded", "false");
     tools.append(refreshBtn, addBtn);
@@ -319,7 +324,11 @@
     function paintTop() {
       title.textContent = "定时任务" + (v.list ? " · " + v.list.length : "");
       refreshBtn.disabled = v.loading;
-      refreshBtn.textContent = v.loading && v.list ? "正在刷新…" : "刷新";
+      // A re-read of a list already shown says so; the icon stays, only its name changes.
+      const refreshing = !!(v.loading && v.list);
+      if (refreshIcon) refreshBtn.setAttribute("aria-label", refreshing ? "正在刷新…" : "刷新");
+      else refreshBtn.textContent = refreshing ? "正在刷新…" : "刷新";
+      if (refreshing) refreshBtn.setAttribute("aria-busy", "true"); else refreshBtn.removeAttribute("aria-busy");
       wait.hidden = !(v.loading && !v.list);
       fail.textContent = v.failure && !v.list ? "没能读取定时任务" + tail(v.failure) + "。" : "";
       fail.hidden = !(v.failure && !v.list && !v.loading);

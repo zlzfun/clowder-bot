@@ -100,7 +100,9 @@ const has = (n: El, cls: string) => n.className.split(' ').includes(cls);
 const named = (root: El, cls: string) => all(root).filter(n => has(n, cls));
 const one = (root: El, cls: string) => { const n = named(root, cls)[0]; assert.ok(n, 'no .' + cls); return n; };
 const shown = (n: El) => { for (let x: El | null = n; x; x = x.parentNode) if (x.hidden) return false; return true; };
-const buttons = (root: El, text: string) => all(root).filter(n => n.tag === 'button' && n.textContent === text && shown(n));
+// A button by the name a person hears: its words, or the aria-label of an icon button that has none (刷新, item 73).
+const nameOf = (n: El) => n.textContent || n.getAttribute('aria-label') || '';
+const buttons = (root: El, text: string) => all(root).filter(n => n.tag === 'button' && nameOf(n) === text && shown(n));
 const btn = (root: El, text: string) => { const b = buttons(root, text)[0]; assert.ok(b, 'no button ' + text); return b; };
 const visibleText = (root: El): string => root.childNodes.map(c => c instanceof El ? (c.hidden ? '' : visibleText(c)) : c.textContent).join('');
 const rows = (host: El) => all(host).filter(n => n.getAttribute('data-schedule'));
@@ -337,12 +339,18 @@ test('loading, empty and failed reads stay distinct; a failed refresh keeps the 
   refresh.click();
   refresh.click();
   assert.equal(refresh.disabled, true);
-  assert.equal(refresh.textContent, '正在刷新…');
+  // Item 73: the icon stays; its name says it is reading, and it is busy.
+  assert.equal(refresh.getAttribute('aria-label'), '正在刷新…');
+  assert.equal(refresh.getAttribute('aria-busy'), 'true');
+  assert.deepEqual(refresh.childNodes.map(c => c instanceof El ? c.getAttribute('data-icon') : c.textContent), ['refresh-cw'], 'the icon is not wiped by words');
   const count = gets(t.calls);
   slow.resolve(listing([routine()]));
   await settle();
   assert.equal(gets(t.calls), count);
   assert.equal(t.doc.activeElement, refresh, 'focus comes back to 刷新');
+  assert.equal(refresh.getAttribute('aria-label'), '刷新');
+  assert.equal(refresh.getAttribute('aria-busy'), null);
+  assert.deepEqual(refresh.childNodes.map(c => c instanceof El ? c.getAttribute('data-icon') : c.textContent), ['refresh-cw']);
 });
 
 test('enabled, effective and registered stay separate; 已触发 is never a finished job; failures keep the native reason', async () => {
@@ -1555,4 +1563,69 @@ test('review r15: 时间规则 is one row of ordinary radio pills — a radio in
   const source = read('client/public/schedules.js');
   assert.match(source, /const kindBox = node\("div", "field sched-field"\)[^\n]*kinds = node\("div", "choice sched-kinds"\)/);
   assert.match(source, /const opt = node\("label", "choice-opt"\), radio = input\("radio"/);
+});
+
+// Item 73 (T-35): 刷新 is the drawer's icon button, as 文件's and 任务's are (workspace.js's iconButton).
+test('item 73: 刷新 is the drawer\'s 28px icon button with its name and tooltip; while a shown list is read again it says so and is busy; without an icon it is the word', async () => {
+  const slow = defer();
+  let answer: () => unknown = () => slow.promise;
+  const t = setup(() => answer());
+  const refresh = one(t.section, 'sched-refresh');
+  // The shape 文件 and 任务 use: ghost ws-ib, the refresh-cw glyph alone, its name and its tooltip.
+  assert.deepEqual(refresh.className.split(' '), ['ghost', 'ws-ib', 'sched-refresh']);
+  assert.equal(refresh.type, 'button');
+  assert.deepEqual(refresh.childNodes.map(c => c instanceof El ? [c.tag, c.getAttribute('data-icon')] : ['#text', c.textContent]), [['svg', 'refresh-cw']]);
+  assert.equal(refresh.getAttribute('data-tip'), '刷新');
+  assert.equal(refresh.parentNode, one(t.section, 'sched-tools'), 'beside 新建');
+  // The first read is not a refresh: the section says 正在读取…; the button waits, named as usual and not busy.
+  assert.equal(refresh.disabled, true);
+  assert.equal(refresh.getAttribute('aria-label'), '刷新');
+  assert.equal(refresh.getAttribute('aria-busy'), null);
+  assert.equal(one(t.section, 'sched-wait').hidden, false);
+  slow.resolve(listing([routine()]));
+  await settle();
+  assert.equal(refresh.disabled, false);
+  assert.equal(refresh.getAttribute('aria-label'), '刷新');
+  // A failed re-read: back to 刷新, not busy, the icon still there.
+  answer = () => { throw fail(undefined, '连不上 clowder-bot'); };
+  refresh.click();
+  await settle();
+  assert.deepEqual([refresh.disabled, refresh.getAttribute('aria-label'), refresh.getAttribute('aria-busy'), refresh.textContent], [false, '刷新', null, '']);
+  assert.equal(refresh.childNodes.length, 1);
+  t.S.teardown();
+
+  // Without the shell's icon (none given, nothing drawn, or the call fails): the word, as before, still busy while it reads.
+  for (const icon of [undefined, () => null, () => { throw new Error('no icon'); }]) {
+    const { doc, S } = browser();
+    const host = doc.createElement('div');
+    doc.body.append(host);
+    const wait = defer();
+    let reply: () => unknown = () => listing([routine()]);
+    const srv = server(() => reply());
+    const section = S.mount(host, { api: srv.api, bot: 'ada', ...(icon ? { icon } : {}) });
+    await settle();
+    const b = one(section, 'sched-refresh');
+    assert.deepEqual(b.className.split(' '), ['text-btn', 'sched-refresh']);
+    assert.equal(b.textContent, '刷新');
+    assert.equal(b.getAttribute('aria-label'), null, 'the word is its name');
+    assert.equal(b.getAttribute('data-tip'), null);
+    reply = () => wait.promise;
+    b.click();
+    assert.deepEqual([b.textContent, b.getAttribute('aria-busy'), b.disabled], ['正在刷新…', 'true', true]);
+    wait.resolve(listing([routine()]));
+    await settle();
+    assert.deepEqual([b.textContent, b.getAttribute('aria-busy'), b.disabled], ['刷新', null, false]);
+    S.teardown();
+  }
+
+  // Styles: the glyph at the 15px of 文件's and 任务's section heads; 28px and dimmed while reading come from workspace.css's .ghost.ws-ib, loaded on the same page.
+  const css = read('client/public/schedules.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.sched-tools\{display:flex;align-items:center;gap:2px;flex:none\}/);
+  assert.match(css, /\.sched-tools \.ghost\.ws-ib\.sched-refresh svg\{width:15px;height:15px\}/);
+  const ws = read('client/public/workspace.css');
+  assert.match(ws, /\.ghost\.ws-ib \{ width: 28px; height: 28px; min-width: 28px; min-height: 28px; \}/);
+  assert.match(ws, /\.ghost\.ws-ib:disabled \{ opacity: \.4; \}/);
+  assert.match(ws, /\.ws-sec-head \.ghost\.ws-ib svg \{ width: 15px; height: 15px; \}/);
+  const styles = [...read('client/index.html').matchAll(/<link rel="stylesheet" href="\/([^"]+)"/g)].map(m => m[1]);
+  assert.ok(styles.includes('schedules.css') && styles.includes('workspace.css'));
 });

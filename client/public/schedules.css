@@ -8,7 +8,10 @@
 html[data-theme="dark"] .sched{--sched-fill:var(--x-popover-hover)}
 .sched-head{display:flex;align-items:center;gap:var(--x-s3);margin:0 0 6px}
 .sched-head h4{flex:1;min-width:0;margin:0;font-size:12px;font-weight:600;color:var(--x-faint)}
-.sched-tools{display:flex;gap:2px;flex:none}
+.sched-tools{display:flex;align-items:center;gap:2px;flex:none}
+/* 刷新 is the drawer's icon button (workspace.css's .ghost.ws-ib: 28px, dimmed
+   while it reads), its glyph at the 15px of 文件's and 任务's section heads. */
+.sched-tools .ghost.ws-ib.sched-refresh svg{width:15px;height:15px}
 .sched-status{margin:0 0 6px;font-size:var(--x-fs-sm);line-height:1.55;color:var(--x-muted);overflow-wrap:anywhere}
 .sched-wait,.sched-fail{margin:0;padding:4px 0 2px;font-size:var(--x-fs-sm);line-height:1.55;color:var(--x-faint);overflow-wrap:anywhere}
 .sched-status.bad,.sched-fail,.sched-msg.bad,.sched-flag.bad,.sched-run-what.bad,.sched-danger{color:var(--x-danger)}

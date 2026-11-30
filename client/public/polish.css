@@ -71,6 +71,30 @@ a.setrow.about-link > .ic { flex: none; color: var(--x-muted); }
 .field .choice-opt input[type="radio"] { flex: none; width: auto; height: auto; min-height: 0; margin: 0; padding: 0; border-radius: 50%; background: none; }
 .field .choice-opt { white-space: nowrap; }
 
+/* ---- The dock's busy-cat stack (the work line under the chat: app.js's
+   running executions, workspace.js's open Tasks) overlaps its faces like the
+   sidebar's greeting stack and a group's seats (cafe-theme.css): each face
+   has a 1px seam of the surface behind it, the chat's background, or the
+   line's hover fill while the pointer is on it. A clay cat's seam follows
+   the cat, not its circle (the same four 1px drop shadows). */
+.work-stack { --work-seam: var(--bg); }
+.wrow:hover .work-stack { --work-seam: var(--x-fill-1); }
+.work-stack > .avatar { box-shadow: 0 0 0 1px var(--work-seam); }
+.work-stack > .avatar:has(> svg[data-cat-id]) {
+  box-shadow: none;
+  filter: drop-shadow(1px 0 0 var(--work-seam)) drop-shadow(-1px 0 0 var(--work-seam))
+    drop-shadow(0 1px 0 var(--work-seam)) drop-shadow(0 -1px 0 var(--work-seam));
+}
+
+/* ---- Out of the sidebar's rail (sidebar.js's side-arriving): the open
+   chat's highlight in the rail let go at once while the words were held
+   back; it now fades out over the sidebar's own fade, as it does going
+   into the rail. sidebar.css stays as it is; this is more specific. */
+@media (min-width: 768px) {
+  .sidebar.side-moving.side-arriving :is(.item.active, .pin.active) { transition: background var(--side-fade, var(--dur-pop-close)) ease-out; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   a.setrow.about-link { transition: none; }
+  .sidebar.side-moving.side-arriving :is(.item.active, .pin.active) { transition: none; }
 }

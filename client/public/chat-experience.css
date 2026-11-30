@@ -21,7 +21,28 @@
 .cx-row .cx-said-fail { display: inline-grid; grid-template-columns: minmax(0, auto) max-content; align-items: center; }
 .cx-row .cx-said-fail > .cx-what { max-width: none; overflow: visible; }
 .cx-row[data-kind="failure"] .cx-label { flex: 1 1 0; }
+/* The pair itself may be narrower than its words' full width (a flex item's
+   own minimum would be the whole name), so the name's column can give way;
+   with a reason after it, a long name is cut short sooner, so the reason
+   keeps room of its own and is never squeezed to nothing (item 73). */
+.cx-row .cx-said-fail { min-width: 0; max-width: 100%; }
+.cx-row[data-kind="failure"]:has(.cx-label) .cx-said-fail > .cx-who { max-width: 10em; }
 .cx-row[aria-expanded="true"] > .cx-chev { transform: rotate(90deg); }
+/* A phone (390 wide): one failure with its reason. A short reason stays on
+   the one compact line; a longer one, or the counts after it, go on to the
+   next line instead of squeezing the reason to nothing: the line becomes a
+   small card (the panel's radius), the arrow stays pinned at the top right,
+   and nothing runs past the line's edge. 「这次没完成」 stays whole. */
+@media (max-width: 640px) {
+  .cx-row[data-kind="failure"]:has(.cx-label) {
+    height: auto; min-height: 28px; padding: 4px 26px 4px 6px; position: relative;
+    flex-wrap: wrap; row-gap: 2px; border-radius: var(--x-r-card);
+  }
+  .cx-row[data-kind="failure"]:has(.cx-label) > .cx-chev { position: absolute; right: 8px; top: 8px; }
+  .cx-row[data-kind="failure"]:has(.cx-label) .cx-said-fail > .cx-who { max-width: 5.5em; }
+  .cx-row[data-kind="failure"]:has(.cx-label) .cx-label { flex: 1 1 auto; max-width: 100%; }
+  .cx-row[data-kind="failure"]:has(.cx-label) :is(.cx-rest, .cx-partial) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+}
 /* Gone cold since the last reply (F338): the line's own size and place, quieter, and not a control. */
 .cx-warmth { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; height: 28px; padding: 0 10px 0 6px; margin: 0 0 6px; font-size: var(--x-fs-sm); color: var(--x-muted); white-space: nowrap; }
 .cx-warmth > .icon { width: 14px; height: 14px; flex: none; color: var(--x-faint); }
