@@ -18,7 +18,6 @@
 - **D-07** 电脑驱动 cua-driver 是「暂时」的选择（使用者 2026-11-26）；「这台电脑」之后要不要并进「应用」。两件都没有后续决定。（归类是推断）——出处：upstream-maintenance.md「差异台账」D002；history/chat-app-rounds.md「第 18 轮」
 - **D-09** 猫怎么称呼使用者。换到 `fe632f8f` 后引擎的默认称呼是 `co-creator`，猫会照着写；可以用 `PATCH /api/config/co-creator` 写一个昵称，「叫什么需要使用者定」。——出处：history/upstream-next-20261126.md「一」「十一」
 - **D-10** 引擎现在会自己多跑一轮：被打断的回复在重启后、合盖睡眠后自动接上，猫问完问题后可能有「掉球检查」，各多一轮真实模型调用。上游没有开关；要不要登记成上游需求没有定。 2026-11-28 核对：上游写明不加开关（features.md 第一节）。是接受多出来的这几轮，还是另作打算，没有定。——出处：history/upstream-next-20261126.md「一」「十一」
-- **D-11** 记忆的写操作要不要做（Profile 的 `replace_content`、`hard_forget`；Taste 的 `confirm_takeaway`、`correct`、`retire`、`hard_forget`）。现在只读是使用者当时的要求（「记忆先做只读」）；之后只写了「不在本轮」，没有后续决定。做之前要先核对原生契约。 2026-11-28 核对：上游这些写操作的路由都在（features.md 第五节），但要浏览器会话、CSRF 和允许的来源，适配层够不够得着要先试。——出处：chat-experience-api.md「只读长期记忆」；xbot-frontend.md 第 19 项；history/chat-files-collaboration-memory.md「5．知道它记住了什么」；history/feature-exploration.md
 - **D-12** 群聊的完整主持体验是不是还在计划内。清单只写「能否实现仍需验证」，各轮没有做主持。 2026-11-28 核对：上游没有主持这个方向（features.md 第五节）。——出处：history/feature-exploration.md「特性清单」第 4 项
 - **D-13** 资料更新（F231）在聊天里只能点「不用」，同意要去运行面板，因为原生要求先核对差异。要不要在聊天里做同意。（归类是推断）——出处：chat-experience-api.md「等你确认的事」
 - **D-14** 页面关着时的通知要不要做。现在只有页面开着时的桌面通知，没有服务工作线程、系统推送、手机推送。（摘录 01 记为可做，摘录 03 记为有意不做，都是推断）——出处：workspace-ui.md「状态行与已读」；chat-experience-api.md「协作与已读」；schedules-api.md「交互边界」；xbot-frontend.md 第 32 项

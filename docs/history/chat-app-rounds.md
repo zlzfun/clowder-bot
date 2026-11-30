@@ -398,6 +398,15 @@
 
 **没有做**：示例里的语音是 10 字节的假文件，图里的播放条显示「0:00 / 0:00」，换一段真音频要再重拍那一组；金哥的模板文字里有英文的「provider」「provider-agnostic」（引擎模板的原文），所以新建的图选了小狸花；截图只剩约 8.5 KB 余量，以后加图要先腾地方或放宽上限；Safari、Firefox、读屏没有看。
 
+<a id="round-40"></a>
+### 第 40 轮 · 长期记忆原位修改、停用与忘掉（2026-11-30）
+
+**内容**：按使用者拍板推进并完成 `D-11`。先在隔离 `fe632f8f` 运行时实测原生 `POST /api/memory/{profile,taste}/:id/actions` 会话授权、版本校验与 Git 偏好仓写入行为，再在单聊「记忆」页开放「关于你」「你的偏好」的原位修改、待确认要点采用、停用与忘掉（「事项」与对话便笺保持只读）。
+
+**后端（适配层）**：已完成并合入（`e7307c7f`）：隔离运行时实测确认 `NativeClient` 的会话 Cookie、`Origin` 与 `x-csrf-token` 满足原生 `authorizeOwnerBrowserAction`；`GET /xbot-api/memory/taste` 补充结构化 `takeaway`、`scene`、`quotes` 与待确认 `candidate` 投影；新增 `POST /xbot-api/memory/:kind/:id/actions`（`profile` 支持 `replace_content`、`hard_forget`；`taste` 支持 `correct`、`confirm_takeaway`、`retire`、`hard_forget`），严格校验 `expectedRevision`、`requestId` 与原生回执，并将 `stale_revision`、无 `origin` 公开偏好发布失败等错误映射为清晰日常中文。详见 [聊天体验适配契约](../chat-experience-api.md)。
+
+**前端**：已完成并合入（第 76 项，`e7307c7f`）：由本机 Claude Code（`claude-opus-5-5`，xhigh）实现。`chat-experience*` 在每条记忆卡片「来源」同行右侧提供按状态裁剪的「修改」「采用要点」「停用」「忘掉」链接，原位编辑保留引用原话只读、仅提交实际改动字段，停用与忘掉经卡片内二次确认且默认聚焦「取消」，执行成功后重读原生列表才展示完成状态，并在抽屉重绘、局部重读失败或并发编辑其他条目时保持输入草稿、选区与键盘焦点不丢失。经过 Codex（`gpt-6-astra`，xhigh）两轮只读检视，5 条局部重读与跨条目焦点边界全部修正。全量相关测试通过。
+
 ## 部署记录
 
 部署的做法在 [验证环境与部署](../operations.md)。第 17、18 轮的部署、2026-11-26 日常实例换引擎和 2026-11-27 部署「同一时间只有一只猫」只写在上面各轮自己的记录里，换引擎的经过另见 [上游维护记录](upstream-records.md)。

@@ -1,8 +1,9 @@
-/* The chat's status line, read position and read-only memory
-   (chat-experience.js). Builds on the dock's wrow line, the drawer's psec,
-   task-details folds, lib-card cards and .field controls, workspace.css's
-   short-state notes (ws-note, ws-bad, ws-link) and the --x-* tokens of
-   tokens.css and the café layer. No new colors, fonts or motion. */
+/* The chat's status line, read position and memory (chat-experience.js).
+   Builds on the dock's wrow line, the drawer's psec, task-details folds,
+   lib-card cards, .field controls, .modal-actions with .primary / .secondary,
+   workspace.css's short-state notes (ws-note, ws-bad, ws-link) and its quiet
+   danger button (ws-danger), and the --x-* tokens of tokens.css and the café
+   layer. No new colors, fonts or motion. */
 
 /* ---- One status line: while it is in charge, the earlier execution and Task lines step aside. */
 .dock.cx-on > #work-status, .dock.cx-on > .ws-strip { display: none; }
@@ -76,7 +77,7 @@
 .item .preview.st.fail { color: var(--x-danger); }
 .item .preview.st.unknown { color: var(--x-faint); }
 
-/* ---- 记忆, read only throughout: 关于你 / 你的偏好 / 事项 folded; then this conversation's notes. */
+/* ---- 记忆: 关于你 / 你的偏好 / 事项 folded; then this conversation's notes (事项 and the notes read only). */
 .cx-fold { margin-top: var(--x-s4); }
 .cx-fold > summary { min-height: 28px; font-size: 12px; font-weight: 600; }
 .cx-fold-body { margin-top: var(--x-s1); }
@@ -103,3 +104,34 @@
 .cx-note > .v { margin-top: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cx-note-list > .ws-note { margin: var(--x-s1) 0 var(--x-s2); font-size: 12px; }
 
+/* ---- 关于你 / 你的偏好: what the owner may do with an entry (item 76).
+   The card's foot: 来源 on the left, the entry's quiet links on the right of
+   the same line (the fold opens below at the card's full width). */
+.cx-foot { position: relative; margin-top: var(--x-s2); }
+.cx-foot > .cx-src { margin-top: 0; }
+.cx-foot > .cx-src > summary { min-height: 22px; }
+.cx-mem-acts { position: absolute; top: 0; right: 0; display: flex; align-items: center; gap: 2px; font-size: 12px; }
+.cx-entry :is(.primary, .secondary, .text-btn)[aria-disabled="true"] { cursor: default; }
+/* A preference in its parts: the point, the owner's own words (.cx-quote), then the scene. */
+.cx-scene { margin: var(--x-s1) 0 0; font-size: var(--x-fs-sm); line-height: 1.5; color: var(--x-text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A point proposed and not yet confirmed: apart on a quiet fill, its words, then 修改 · 采用要点. */
+.cx-cand { margin-top: var(--x-s2); padding: var(--x-s2) var(--x-s3); border-radius: var(--x-r-xs); background: var(--x-fill-1); }
+.cx-cand-lead { margin: 0; font-size: var(--x-fs-cap); line-height: 1.5; color: var(--warn); }
+.cx-cand-text { margin: 2px 0 0; font-size: var(--x-fs-sm); line-height: 1.5; color: var(--x-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cx-cand-acts { display: flex; justify-content: flex-end; gap: 2px; margin-top: 2px; font-size: 12px; }
+/* In place of the words: the field(s), what could not be done, then 取消 · 保存. */
+.cx-edit { margin-top: var(--x-s1); }
+.cx-edit .field { margin: var(--x-s2) 0 0; gap: var(--x-s1); font-size: 12px; }
+.cx-edit .field textarea { min-height: 0; font-size: var(--x-fs-sm); }
+.cx-edit-quotes > .cx-quote { margin-top: var(--x-s2); }
+.cx-edit-info { margin-top: var(--x-s2); }
+.cx-edit-msg > .ws-note, .cx-ask > .ws-note { margin-top: var(--x-s2); font-size: 12px; }
+.cx-entry .modal-actions { margin-top: var(--x-s2); }
+/* 停用 / 忘掉: one question in the card. */
+.cx-ask { margin-top: var(--x-s2); }
+.cx-ask-text { margin: 0; font-size: var(--x-fs-sm); line-height: 1.5; color: var(--x-text); }
+/* What happened: on the card, or where the list begins once the entry went. */
+.cx-done { margin: var(--x-s2) 0 0; font-size: 12px; }
+.cx-fold-body > .cx-done { margin: var(--x-s1) 0 var(--x-s2); }
+.cx-done:focus { outline: none; }
+.cx-entry:focus { outline: none; }

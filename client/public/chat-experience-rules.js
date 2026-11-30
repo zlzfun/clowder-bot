@@ -1,5 +1,5 @@
-// Rules for the chat's status line, read position and read-only memory
-// (classic script, window.ClowderExperienceRules). No DOM and no network:
+// Rules for the chat's status line, read position and memory (classic
+// script, window.ClowderExperienceRules). No DOM and no network:
 // chat-experience.js draws from these and tests load the same file.
 //
 // Everything here is a native fact as the server projected it (GET
@@ -7,7 +7,9 @@
 // helpers only check, order and name those facts. They never infer a state
 // the record does not show: a read that was partial or failed is "cannot
 // tell", never idle; a finished run is not a reply; a Task marked done is
-// that Task only.
+// that Task only. For 关于你 and 你的偏好 they also say which native actions an
+// entry offers and build those requests from what the owner typed (item 76);
+// whether a change happened is only ever the engine's answer.
 (() => {
   "use strict";
   const str = (v) => (typeof v === "string" ? v : "");
@@ -199,24 +201,122 @@
     return "";
   }
 
-  // ---- Read-only long-term memory ----
+  // ---- Long-term memory ----
   const MEMORY = { profile: "关于你", taste: "你的偏好", matters: "事项" };
+  const words = (v) => str(v).replace(/\r\n?/g, "\n").trim();
   // GET /xbot-api/memory/profile|taste, checked. Entries keep the native
   // order, retired ones after the rest. pendingCount is the number of
   // proposed changes not yet confirmed: they are never part of the content.
+  // A preference read from a server that projects its parts (item 76) keeps
+  // them: the point (takeaway, null while there is none), the owner's own
+  // words (quotes, never changed here), the scene, and a point proposed but
+  // not yet confirmed (candidate, with the candidate's own revision). Without
+  // them (structured false) only its content is known.
   function memory(data, kind) {
     if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+    const k = data.kind === "profile" || data.kind === "taste" ? data.kind : kind;
     const entries = (Array.isArray(data.entries) ? data.entries : [])
       .filter((e) => e && typeof e === "object" && (typeof e.id === "string" || typeof e.id === "number"))
       .map((e, n) => ({
-        id: String(e.id), title: oneLine(e.title), content: str(e.content).replace(/\r\n?/g, "\n").trim(),
+        id: String(e.id), title: oneLine(e.title), content: words(e.content),
         revision: e.revision == null ? "" : String(e.revision),
         status: e.status === "active" || e.status === "retired" ? e.status : "unknown",
         pendingCount: count(e.pendingCount) || 0, updatedAt: at(e.updatedAt), n,
+        ...(k === "taste" ? tasteParts(e) : {}),
       }))
       .sort((a, b) => (a.status === "retired") - (b.status === "retired") || a.n - b.n)
       .map(({ n, ...e }) => e);
-    return { kind: data.kind === "profile" || data.kind === "taste" ? data.kind : kind, readStatus: READ.includes(data.readStatus) ? data.readStatus : "unavailable", entries };
+    return { kind: k, readStatus: READ.includes(data.readStatus) ? data.readStatus : "unavailable", entries };
+  }
+  function tasteParts(e) {
+    const c = e.candidate && typeof e.candidate === "object" && !Array.isArray(e.candidate) ? e.candidate : null;
+    const proposed = c ? words(c.takeaway) : "";
+    return {
+      structured: typeof e.takeaway === "string" || e.takeaway === null || typeof e.scene === "string" || Array.isArray(e.quotes),
+      takeaway: words(e.takeaway) || null,
+      scene: words(e.scene),
+      quotes: (Array.isArray(e.quotes) ? e.quotes : []).map(words).filter(Boolean),
+      candidate: c && typeof c.revision === "string" && c.revision && proposed ? { revision: c.revision, takeaway: proposed } : null,
+    };
+  }
+
+  // ---- 关于你 and 你的偏好: what the owner may change (item 76) ----
+  // POST /xbot-api/memory/:kind/:id/actions (server/xbot/memory.ts, the
+  // engine's owner actions). Which actions an entry offers, as the engine
+  // takes them: an entry without a revision offers none; 修改 only while it
+  // is active (a preference only when its parts are known), 采用要点 only for
+  // an active preference with a proposed point, 停用 only for an active
+  // preference; 忘掉 always (the engine forgets a retired one too). 事项 and
+  // the conversation's notes offer nothing.
+  const LIMIT = Object.freeze({ content: 20000, takeaway: 500, scene: 8000 });
+  function memoryActions(kind, e) {
+    const can = { edit: false, adopt: false, retire: false, forget: false };
+    if (!e || !e.id || !e.revision || (kind !== "profile" && kind !== "taste")) return can;
+    const active = e.status === "active";
+    can.edit = active && (kind === "profile" || e.structured === true);
+    can.adopt = kind === "taste" && active && !!e.candidate;
+    can.retire = kind === "taste" && active;
+    can.forget = true;
+    return can;
+  }
+  // 修改 on 关于你: the whole text again. Unchanged (once trimmed) sends
+  // nothing; empty or too long is said before anything is sent.
+  function profileEdit(from, typed) {
+    const content = words(typed);
+    if (!content) return { issue: "内容不能为空。" };
+    if (content.length > LIMIT.content) return { issue: "内容最多 " + LIMIT.content + " 字。" };
+    if (content === words(from)) return { unchanged: true };
+    return { body: { action: "replace_content", content } };
+  }
+  // 修改 on a preference: only the parts the owner changed from what the
+  // editor opened with (from), so a part changed elsewhere meanwhile is not
+  // put back. A point cleared goes as null; the scene cannot be cleared; the
+  // two cannot both be left empty. The owner's own words are never sent.
+  function tasteEdit(from, typed) {
+    const point = words(typed && typed.takeaway), scene = words(typed && typed.scene);
+    if (point.length > LIMIT.takeaway) return { issue: "要点最多 " + LIMIT.takeaway + " 字。", field: "takeaway" };
+    if (scene.length > LIMIT.scene) return { issue: "当时的背景最多 " + LIMIT.scene + " 字。", field: "scene" };
+    const patch = {};
+    if (point !== words(from && from.takeaway)) patch.takeaway = point || null;
+    if (scene !== words(from && from.scene)) {
+      if (!scene) return { issue: "当时的背景不能清空。", field: "scene" };
+      patch.scene = scene;
+    }
+    if (!Object.keys(patch).length) return { unchanged: true };
+    if (!point && !scene) return { issue: "要点和当时的背景不能都空着。", field: "takeaway" };
+    return { body: { action: "correct", patch } };
+  }
+  // 采用要点 with the proposed point as the owner left it (changed or not).
+  function candidateEdit(typed) {
+    const takeaway = words(typed);
+    if (!takeaway) return { issue: "要点不能为空。" };
+    if (takeaway.length > LIMIT.takeaway) return { issue: "要点最多 " + LIMIT.takeaway + " 字。" };
+    return { body: { action: "confirm_takeaway", takeaway } };
+  }
+  // The engine's answer, checked: done (applied, or replayed for a request
+  // it had already done) for this entry and this action, with the revision
+  // and status that action leaves; forgetting only once the entry itself is
+  // deleted. Anything else does not say the change happened.
+  function memoryReceipt(data, action, id) {
+    if (!data || typeof data !== "object" || data.action !== action || data.memoryId !== id || (data.outcome !== "applied" && data.outcome !== "replayed")) return false;
+    if (action === "hard_forget") return !!data.forgetScope && typeof data.forgetScope === "object" && data.forgetScope.canonicalMemory === "deleted";
+    return typeof data.revision === "string" && !!data.revision && data.status === (action === "retire" ? "retired" : "active");
+  }
+  // A refused or unanswered change in words. 409 (changed meanwhile, the
+  // proposed point gone, a conflicting change) and 404 (gone, or no longer
+  // changeable) offer to read the list again; no answer, a 5xx or an answer
+  // that does not say may have gone through, so they say it is not known and
+  // offer the same. The server's own Chinese words are kept.
+  function memoryActionError(error) {
+    const status = error && typeof error.status === "number" ? error.status : 0;
+    const said = oneLine(error && error.message).replace(/[。.]+$/, "");
+    const zh = /\p{Script=Han}/u.test(said);
+    if (status === 409) return { kind: "changed", text: zh ? said : "这条已经更新，重新读取后再试", reread: true };
+    if (status === 404) return { kind: "missing", text: zh ? said : "没有找到这条，或者现在不能改了", reread: true };
+    if (status === 401 || status === 403) return { kind: "denied", text: zh ? said : "没有权限修改", reread: false };
+    if (status >= 400 && status < 500) return { kind: "refused", text: zh ? said : "改的内容不符合要求", reread: false };
+    if (!zh) return { kind: "unsure", text: "没能确认有没有改好，可以重新读取看看", reread: true };
+    return { kind: "unsure", text: /重新读取|确认/.test(said) ? said : said + "，没能确认有没有改好", reread: true };
   }
   // GET /xbot-api/memory/:kind/:id/source?revision=…, checked.
   function sources(data) {
@@ -304,5 +404,6 @@
 
   window.ClowderExperienceRules = Object.freeze({
     KINDS, TAG, SHORT, MEMORY, activity, line, withoutShown, lead, itemText, failureParts, side, readTarget, memory, sources, matters, moreMatters, matter, moreRecords, memoryError, oneLine, unreadText,
+    LIMIT, memoryActions, profileEdit, tasteEdit, candidateEdit, memoryReceipt, memoryActionError,
   });
 })();

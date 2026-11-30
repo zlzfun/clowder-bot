@@ -195,7 +195,9 @@ test('read-only owner memory projects canonical content without applying candida
   const taste=await(await r.call('/memory/taste')).json();assert.equal(taste.readStatus,'partial');assert.match(taste.entries[0].content,/先给结论/);assert.doesNotMatch(taste.entries[0].content,/未确认内容/);
   assert.equal((await r.call(`/memory/profile/capsule/source?revision=${revision}`)).status,200);
   assert.equal((await r.call('/memory/profile/capsule/source?revision=old')).status,400);
-  for(const method of ['POST','PUT','PATCH','DELETE'])assert.equal((await r.call('/memory/profile/capsule/actions',method,{action:'hard_forget'})).status,405);
+  for(const method of ['PUT','PATCH','DELETE'])assert.equal((await r.call('/memory/profile/capsule/actions',method,{action:'hard_forget'})).status,405);
+  assert.equal((await r.call('/memory/profile','POST',{content:'x'})).status,405);
+  assert.equal((await r.call('/memory/matters/matter_1/actions','POST',{action:'retire'})).status,405);
   assert.equal((await r.call('/groups/unknown/memory/profile')).status,404);
   assert.ok(r.native.calls.filter(c=>c.path.startsWith('/api/memory/profile')||c.path.startsWith('/api/memory/taste')).every(c=>c.method==='GET'));
   assert.equal(r.store.state.files&&Object.keys(r.store.state.files).length,0);

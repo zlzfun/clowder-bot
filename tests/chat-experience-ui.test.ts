@@ -1713,9 +1713,10 @@ test('记忆: 关于你 and 你的偏好 start folded and unread; opening one re
   assert.match(body, /另有 1 条待确认的修改，确认前不算已保存，也不在上面的内容里。/);
   await setFold(p.fold('taste'), true);
   assert.match(textOf(p.fold('taste')), /还没有保存的偏好。/);
-  // Read only, the whole of 记忆: no edit, confirm, retire, forget, add or delete, and no promise that saying it saves it.
+  // Item 76: an entry of 关于你 offers 修改 and 忘掉 beside its 来源, and nothing else: no 停用 (only a preference has it),
+  // no field until 修改 is pressed, no add or delete, and no promise that saying it saves it.
   const controls = all(p.root).filter(e => ['BUTTON', 'TEXTAREA', 'INPUT', 'SELECT', 'FORM'].includes(e.tagName)).map(textOf);
-  assert.deepEqual(controls, []);
+  assert.deepEqual(controls, ['修改', '忘掉']);
   assert.doesNotMatch(textOf(p.root), /编辑|确认修改|停用|遗忘|忘记|添加|删除|说「记住|就会出现/);
   // The conversation's notes stay, read only and named for their reach (the heading; item 46: no sentence saying it again).
   assert.equal(textOf(p.root.querySelector('.cx-notes')!), '这个对话的便笺 · 1周五前交');
@@ -2237,11 +2238,12 @@ test('这个对话的便笺 is read only like the rest of 记忆: no add or dele
   assert.equal(textOf(sec), '这个对话的便笺 · 2周五前交用中文\n简短');
   assert.deepEqual(all(root).filter(e => ['BUTTON', 'TEXTAREA', 'INPUT', 'FORM'].includes(e.tagName)).map(textOf), [], 'no field, no add, no delete');
   assert.deepEqual(p.posts(), [], 'nothing but reads went out');
-  // The module itself has no way to write memory or notes: its only write is the read position.
+  // The module writes the read position and, since item 76, the owner's changes to 关于你 and 你的偏好 — never the notes.
   const src = read('client/public/chat-experience.js');
-  assert.equal((src.match(/method:/g) || []).length, 1);
+  assert.equal((src.match(/method:/g) || []).length, 2);
   assert.match(src, /"\/read", \{ method: "POST"/);
-  assert.doesNotMatch(src, /"DELETE"|"PUT"|"PATCH"|textarea|添加便笺|删除这条便笺/);
+  assert.match(src, /"\/actions", \{ method: "POST", body: payload, serverError: true \}/);
+  assert.doesNotMatch(src, /"DELETE"|"PUT"|"PATCH"|添加便笺|删除这条便笺/);
 
   const g = page(() => ({}));
   g.cx.select(team);

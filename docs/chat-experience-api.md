@@ -170,7 +170,7 @@ type ChatBlock =
 
 偏好提议（F221）能否落实取决于部署：原生把偏好存在「构建所在 Git 仓库里检出了 `main` 的工作树」中。2026-11-11 起 `runtime:prepare` 按这个要求建构建目录（见 [维护说明](upstream-maintenance.md)「偏好仓库」），在隔离运行时上实测同意后 `settled: true`、`/xbot-api/memory/taste` 读到该条。还没按新布局重建的实例上，同意会失败并返回 `Vignette write failed`，聊天里如实显示「没有成功」；公开（非敏感）偏好需要 `origin`，没有配置时同样如实失败。
 
-## 只读长期记忆
+## 长期记忆
 
 `GET /xbot-api/memory/profile|taste`（转接原生 `GET /api/memory/profile` 与 `GET /api/memory/taste`）：
 
@@ -180,9 +180,31 @@ type ChatBlock =
   entries: Array<{
     id:string; title:string; content:string; revision:string;
     status:'active'|'retired'|'unknown'; pendingCount:number; updatedAt?:string|number;
+    // 仅 kind === 'taste' 时投影原生结构化可编辑字段与待确认候选：
+    takeaway?: string | null;
+    scene?: string;
+    quotes?: string[];
+    candidate?: { revision: string; takeaway: string };
   }>;
 }
 ```
+
+`POST /xbot-api/memory/:kind/:id/actions`（`kind: 'profile' | 'taste'`，转接原生 F321 `POST /api/memory/:kind/:id/actions`）：
+
+- 请求体（严格校验；`expectedRevision` 须为 `sha256:<64 hex>`；`requestId` 可选，须 32–200 位安全标识，未传时由适配层生成 `bot-mem-` 前缀 40 位幂等键，前端同一修改尝试固定传入以支持安全重试）：
+  - `kind === 'profile'`：
+    - `{ action: 'replace_content', expectedRevision, requestId?, content }`（`content` 去除首尾空白后 1–20000 字；`capsule` 在原生还有 300 非空白字符上限，超出由原生返回 `400 invalid_content`）
+    - `{ action: 'hard_forget', expectedRevision, requestId?, confirmed: true }`
+  - `kind === 'taste'`：
+    - `{ action: 'correct', expectedRevision, requestId?, patch: { takeaway?: string | null, scene?: string } }`（至少修改一项；`takeaway` 1–500 字或 `null`，`scene` 1–8000 字；`quotes` 为原话，不在本入口改写）
+    - `{ action: 'confirm_takeaway', expectedRevision, requestId?, candidateRevision, takeaway }`（`takeaway` 1–500 字）
+    - `{ action: 'retire', expectedRevision, requestId? }`
+    - `{ action: 'hard_forget', expectedRevision, requestId?, confirmed: true }`
+  - 跨种类动作（如对 `profile` 传 `retire`/`correct`/`confirm_takeaway`，或对 `taste` 传 `replace_content`）返回 `400`「不支持这个操作」。
+- 应答核对与返回：
+  - 修改／确认／停用仅在原生回执同时匹配 `action`、`memoryId`、`outcome: 'applied' | 'replayed'`、有效 `revision` 与预期 `status`（`retire` 为 `'retired'`，其余为 `'active'`）时返回 `{ action, outcome, memoryId, revision, status }`；`hard_forget` 仅在原生 `forgetScope.canonicalMemory === 'deleted'` 时返回 `{ action: 'hard_forget', outcome, memoryId, forgetScope }`；未确认时返回 `502` 而不伪装成功。
+  - 错误码保留语义并转为日常中文：`stale_revision`／`source_unavailable`／`candidate_unavailable`／`conflict`／`idempotency_conflict` → `409`；`not_available` → `404`；`invalid_content`／`invalid_request` → `400`；`invalid_action` → `403`（`401` 保持 `401`）；`mutation_unavailable` 或运行时断连 → `503`。
+- 2026-11-30 在固定上游 `fe632f8f` 隔离运行时实测：`NativeClient` 的 `Cookie` + `Origin` + `x-csrf-token` 可直接通过原生 `authorizeOwnerBrowserAction`；Profile（`replace_content`、`hard_forget`、`stale_revision` 409、`capsule` 超 300 字 `invalid_content` 400）与私有 Taste（`private/taste/*.md` 的 `correct`、`retire`、`hard_forget`、`stale_revision` 409，且已停用的条目仍可直接 `hard_forget`）均按上述回执落地，事后重读 `GET /api/memory/...` 与原生状态一致；公开 Taste（`docs/taste/vignettes/*.md`）在 `taste-home` 未配置 `origin` 远端时走 `publishTasteProjection` 会被原生拒绝为 `503 mutation_unavailable`，适配层如实向前端报出，不掩盖也不另写本地文件。
 
 `GET /xbot-api/memory/:kind/:id/source?revision=…` 转接原生 `GET /api/memory/:kind/:id/source?revision=…` 来源读取，将 Profile 的来源数组和 Taste 的单一来源坐标统一投影为 `{status:'ready'|'not_recorded'|'unavailable',sources:[{label,occurredAt,canOpen,threadId?,messageId?}]}`。原生没有提供时间时 `occurredAt:null`。版本冲突保持 409，须重读列表后再查看；权限错误保持 401／403；不可读不能显示成“还没有记忆”。会话便笺则转接原生 `GET /api/memory?threadId=…` 的会话键值读取。
 
@@ -224,7 +246,6 @@ type ChatBlock =
 
 - 仅当 `source` 同时包含有效 `threadId` 与 `messageId`（`MatterSourceCoordinate` 或 `kind:'message'`）时 `canOpen: true`；纯对话指针（`kind:'thread'`）仅投影 `threadId` 且 `canOpen: false`。`409 stale_revision`、`404 not_available`、`400 invalid_cursor` 与 `401`／`403`／`503` 保持原状态码。
 
-- owner 身份、Origin、CSRF 由现有 NativeClient 沿用原生会话；只增加 GET，禁用其他方法，不开放 actions 或 write-receipt。
-- Profile 按原生条目／整份文档展示；Taste 显示已保存的内容；事项按原生事项与条目投影展示。`pendingCount` 只表示另有待确认修改／候选，不把候选当已保存内容。
-- 在单聊原有记忆页按需展开「关于你」「你的偏好」「事项」；不注入对话、不在群聊显示。会话便笺仍只读展示并明确范围，既有后端便笺路由不改，本轮不增加写入入口。
-- 本轮无长期记忆编辑、确认、停用、遗忘按钮，也没有另建存储或检索。
+- owner 身份、Origin、CSRF 由现有 NativeClient 沿用原生会话；「关于你」与「你的偏好」仅开放上述 `POST /xbot-api/memory/profile|taste/:id/actions`，「事项」（含 `/matters/*/actions`）与其余 HTTP 方法（`PUT`/`PATCH`/`DELETE`）仍返回 `405`；不开放 `write-receipt`，也不另建存储或检索。
+- Profile 按原生条目／整份文档展示；Taste 显示已保存的内容及可编辑的 `takeaway`／`scene`／待确认 `candidate`；事项按原生事项与条目投影展示。`pendingCount` 只表示另有待确认修改／候选，不把候选当已保存内容。
+- 在单聊原有记忆页按需展开「关于你」「你的偏好」「事项」；不注入对话、不在群聊显示。事项与会话便笺仍只读展示，既有后端便笺路由不改，本轮不增加事项或便笺写入入口。
