@@ -60,6 +60,27 @@ html[data-theme="dark"] .pf-head.tinted .pf-portrait::before {
   .pf-edit .pf-edit-mark .icon { width: 10px; height: 10px; }
 }
 
+/* A cat shown from inside a group (item 78): the head's first line is the
+   way back, a quiet 「‹ 群名」 hugging its own words (its row takes the line,
+   the button only its text); the face and name go on below, the × stays in
+   the corner across from it. Muted like the head's other small words; under
+   the pointer it takes the text colour on the hover fill. */
+.pf-head.in-group { flex-wrap: wrap; row-gap: var(--x-s2); }
+.phdr:has(.pf-head.in-group) { align-items: flex-start; }
+.pf-back-row { flex: 0 0 100%; min-width: 0; display: flex; }
+.pf-back {
+  display: inline-flex; align-items: center; gap: 3px; max-width: 100%; min-width: 0; min-height: 24px;
+  margin-left: -4px; padding: 2px 6px 2px 2px; border: 0; border-radius: var(--x-r-xs);
+  background: transparent; color: var(--x-muted); font: inherit; font-size: 12.5px; line-height: 1.3; text-align: left;
+  transition: color 160ms ease-out, background 160ms ease-out;
+}
+.pf-back .icon { width: 14px; height: 14px; flex: none; }
+.pf-back-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (hover: hover) {
+  .pf-back:hover { color: var(--x-text); background: var(--hover); }
+}
+.pf-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
 /* A group's name is a quiet button: a click edits it in place. */
 .phdr b.pf-title { overflow: visible; }
 .pf-name {
@@ -174,6 +195,22 @@ p.pf-line.bad, .psec p.pf-line.bad { color: var(--x-danger); }
 .pf-add:disabled { opacity: .45; }
 .pf-members { list-style: none; margin: 0; padding: var(--x-s1); border-radius: var(--x-r-card); background: var(--x-panel-card); }
 .pf-member { display: flex; align-items: center; gap: var(--x-s4); min-height: 44px; padding: var(--x-s1) var(--x-s1) var(--x-s1) var(--x-s3); }
+/* Face and name: a cat the list has opens its own 资料 (item 78), a quiet
+   row-wide target whose fill reaches into the row's padding, the words where
+   they were; 移出 stays beside it. 已不在的猫猫 is no target. */
+.pf-member-who { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--x-s4); }
+button.pf-member-who {
+  min-height: 36px; margin: calc(-1 * var(--x-s1)) 0 calc(-1 * var(--x-s1)) calc(-1 * var(--x-s2));
+  padding: var(--x-s1) var(--x-s2); border: 0; border-radius: var(--x-r-sm);
+  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: background 160ms ease-out;
+}
+@media (hover: hover) {
+  button.pf-member-who:hover { background: var(--hover); }
+}
+button.pf-member-who:active { background: var(--selected); }
+button.pf-member-who:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+.pf-member.gone .pf-member-who { cursor: default; }
 .pf-member-face { flex: none; display: grid; place-items: center; }
 .pf-member-face > .avatar { width: 30px; height: 30px; }
 .pf-member-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; color: var(--x-text); }
@@ -214,4 +251,5 @@ p.pf-line.bad, .psec p.pf-line.bad { color: var(--x-danger); }
 @media (prefers-reduced-motion: reduce) {
   .pf-adv[open] > .pf-adv-body { animation: none; }
   .pf-name, .pf-name .icon { transition: none; }
+  .pf-back, button.pf-member-who { transition: none; }
 }

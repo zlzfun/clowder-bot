@@ -398,10 +398,10 @@ function drawer(opts: { cats?: Any[]; groups?: Any[]; route?: (path: string, met
     unknownFace: () => made('span', 'avatar glyph'),
     agent: (data: Any) => ({ sig: JSON.stringify(data.agent || null), node: () => { parts.agent++; return made('button', 'agent-trigger', { agent: data.agent ? data.agent.label : '' }); } }),
     config: (data: Any) => ({ sig: JSON.stringify(data.cat_config || null), node: () => { parts.config++; return data.cat_config ? made('div', 'psec cat-config') : null; } }),
-    tasks: () => tasksNode,
+    tasks: () => { s.tasksAsked = (s.tasksAsked || 0) + 1; return tasksNode; },
     exec: (data: Any) => { parts.exec++; return made('div', 'task-view', { bot: data.name }); },
     syncExec: (root: El) => log.push('sync:' + root.dataset.bot),
-    conversations: () => convNode,
+    conversations: () => { s.convsAsked = (s.convsAsked || 0) + 1; return convNode; },
     runtimeHref: (data: Any) => data.thread_id ? '/runtime.html?thread=' + data.thread_id : '/runtime.html',
     newConversation: (sel: Any, opener: El) => { log.push('new:' + sel.type + ':' + sel.id); s.opener = opener; },
     editProfile: (data: Any, opener: El) => { log.push('edit:' + (data ? data.name : '(loaded)')); s.editOpener = opener; },
@@ -414,6 +414,10 @@ function drawer(opts: { cats?: Any[]; groups?: Any[]; route?: (path: string, met
     exportChat: (name: string) => log.push('export:' + name),
     copyId: (name: string) => log.push('copy:' + name),
     deleteCat: (name: string) => log.push('delete:' + name),
+    // Item 78: a cat's row in 成员, the head's way back, 发消息.
+    inspectCat: (name: string) => log.push('inspect:' + name),
+    backToGroup: () => log.push('back'),
+    openChat: (name: string) => log.push('openChat:' + name),
     // As app.js: the answered record replaces the list's entry at once (a new object).
     groupChanged: async (id: string, record: Any) => {
       log.push('changed:' + id);
@@ -951,6 +955,106 @@ test('item 51: a cat\'s portrait is the head\'s 编辑资料 — a real button n
   // Another cat: its own button.
   const other = d.show(d.P.catHead({ type: 'bot', id: '墨点' }, { name: '墨点' }));
   assert.notEqual(one(other, 'pf-edit'), edit);
+});
+
+test('item 78: a cat shown from inside a group has the way back as the head\'s first line — 「‹ 群名」, a quiet button named 返回「群名」 that asks the shell; the same head for the cat in its own chat, without it', () => {
+  const d = drawer();
+  const head = d.show(d.P.catHead(TUANZI, PROFILE, d.group()));
+  assert.equal(has(head, 'in-group'), true);
+  const row = head.firstChild!, back = one(head, 'pf-back');
+  assert.equal(has(row, 'pf-back-row'), true, 'its own row, first in the head (and in the panel\'s Tab order)');
+  assert.ok(back.parent === row);
+  assert.equal(shown(back), true);
+  assert.equal(back.tagName, 'BUTTON');
+  assert.equal(back.type, 'button');
+  assert.equal(back.getAttribute('aria-label'), '返回「读书会」');
+  assert.equal(visibleText(back), '读书会');
+  assert.equal(back.firstChild!.dataset.icon, 'chevronLeft');
+  assert.equal(back.firstChild!.getAttribute('aria-hidden'), 'true');
+  assert.equal(back.dataset.tip, undefined, 'no tooltip: the name is printed');
+  back.click();
+  assert.deepEqual(d.log, ['back']);
+  assert.ok(all(head).filter((n) => n.tagName === 'BUTTON').indexOf(back) === 0, 'before 编辑资料');
+  // A group with no name of its own: the name it takes from its members.
+  d.P.catHead(TUANZI, PROFILE, { id: 'g2', name: ' ', members: ['快手', '墨点'] });
+  assert.equal(visibleText(back), d.R.defaultName({ members: ['快手', '墨点'] }, CATS));
+  assert.equal(back.getAttribute('aria-label'), '返回「快手、墨点」');
+  // Its own chat: the same head, no way back.
+  assert.ok(d.P.catHead(TUANZI, PROFILE) === head, 'the same node');
+  assert.equal(has(head, 'in-group'), false);
+  assert.equal(shown(back), false);
+  assert.deepEqual(all(head).filter((n) => n.tagName === 'BUTTON' && shown(n)).map((n) => n.getAttribute('aria-label')), ['编辑资料']);
+});
+
+test('item 78: 成员 — a known cat\'s face and name are one button (its name is what it is called; it asks the shell for the cat\'s own 资料, letting go of a 移出 waiting for its second click), 移出 its sibling; a cat that leaves the list turns its row into plain text and back, focus held on the page', () => {
+  const d = drawer();
+  const page = d.show(d.P.groupPage(GROUP, d.group()));
+  const who = (name: string) => named(page, 'pf-member-who').find((n) => n.dataset.member === name || visibleText(n) === name)!;
+  const mo = who('墨点');
+  assert.equal(mo.tagName, 'BUTTON');
+  assert.equal(mo.type, 'button');
+  assert.equal(mo.getAttribute('aria-label'), null);
+  assert.equal(visibleText(mo), '墨点');
+  assert.deepEqual(mo.children.map((n) => n.className), ['pf-member-face', 'pf-member-name']);
+  assert.equal(mo.dataset.member, '墨点');
+  const out = mo.parent!.children[1]!;
+  assert.equal(has(out, 'pf-out'), true, '移出 beside it');
+  out.click();
+  assert.match(out.getAttribute('aria-label')!, /再点一次/);
+  assert.deepEqual(d.log.filter((l) => l.startsWith('inspect')), [], '移出 never opens the cat');
+  mo.click();
+  assert.deepEqual(d.log.filter((l) => l.startsWith('inspect')), ['inspect:墨点']);
+  d.P.groupPage(GROUP, d.group());
+  assert.doesNotMatch(out.getAttribute('aria-label')!, /再点一次/, 'the armed 移出 was let go');
+  d.advance(3000);
+  assert.equal(d.writes().length, 0);
+  // 墨点 leaves the list (deleted elsewhere): its row is drawn anew as text; focus on it is held on the page.
+  mo.focus();
+  d.s.cats = d.s.cats.filter((c: Any) => c.name !== '墨点');
+  d.P.groupPage(GROUP, d.group());
+  const gone = named(page, 'pf-member').find((n) => has(n, 'gone'))!;
+  const text = gone.children[0]!;
+  assert.equal(text.tagName, 'SPAN');
+  assert.equal(has(text, 'pf-member-who'), true);
+  assert.equal(text.listeners.size, 0, 'no control');
+  assert.equal(visibleText(text), '已不在的猫猫');
+  text.dispatch('click');
+  assert.deepEqual(d.log.filter((l) => l.startsWith('inspect')), ['inspect:墨点']);
+  assert.ok(d.doc.activeElement === page, 'focus held on the page');
+  assert.deepEqual(named(page, 'pf-member-name').map((n) => n.textContent), ['快手', '已不在的猫猫', '年糕'], 'in its place');
+  // Back in the list: a button again.
+  d.s.cats = plain(CATS);
+  d.P.groupPage(GROUP, d.group());
+  assert.equal(who('墨点').tagName, 'BUTTON');
+  assert.deepEqual(named(page, 'pf-member-name').map((n) => n.textContent), ['快手', '墨点', '年糕']);
+});
+
+test('item 78: 资料 while a group\'s chat is open — 发消息 stands where 新对话 and 历史对话 are (asking the shell for the cat\'s own chat), 高级 leaves out the task cards, which are the open chat\'s; the same page in the cat\'s own chat has them again', () => {
+  const d = drawer();
+  d.s.sel = GROUP;
+  const page = d.show(d.P.catPage(TUANZI, PROFILE));
+  assert.deepEqual(page.children.map((n) => n.className), ['psec pf-duty', 'pf-row pf-pin', 'pf-line', 'pf-row pf-computer', 'pf-cnote', 'pf-line', 'psec pf-convs', 'pf-rule', 'task-details pf-adv', 'pf-foot']);
+  assert.equal(seenText(one(page, 'pf-convs')), '发消息');
+  assert.equal(one(page, 'pf-open-chat').firstChild!.dataset.icon, 'bubble');
+  assert.equal(d.s.convsAsked, undefined, '历史对话 not asked for');
+  assert.equal(one(page, 'pf-convs-slot').childNodes.length, 0);
+  button(page, '发消息').click();
+  assert.deepEqual(d.log, ['openChat:快手']);
+  const fold = one(page, 'pf-adv');
+  fold.open = true;
+  fold.dispatch('toggle');
+  const work = one(page, 'pf-work');
+  assert.equal(work.firstChild!.hidden, true);
+  assert.equal(work.firstChild!.childNodes.length, 0);
+  assert.equal(d.s.tasksAsked, undefined, 'the group\'s task cards are not asked for as the cat\'s');
+  assert.equal(named(work, 'task-view').length, 1, 'its own runs');
+  // Its own chat: the same page, with 新对话 and 历史对话, and the task cards.
+  d.s.sel = TUANZI;
+  assert.ok(d.P.catPage(TUANZI, PROFILE) === page);
+  assert.equal(seenText(one(page, 'pf-convs')), '新对话');
+  assert.ok(one(page, 'pf-convs-slot').firstChild === d.convNode);
+  assert.equal(work.firstChild!.hidden, false);
+  assert.ok(work.firstChild!.firstChild === d.tasksNode);
 });
 
 test('item 51: a group\'s portrait stays a picture (its members\' faces, nothing to edit); its name is the head\'s only button, 改群名 in place', () => {
